@@ -43,7 +43,7 @@ const state = {
 };
 
 const VIEW_META = {
-  chat: ["Ask Rudra", "Chat naturally, attach invoices or screenshots, and get instant grounded answers"],
+  chat: ["Ask Rudra", "Chat naturally about Nullclass courses, internships, BI/SQL doubts, or attach receipts and screenshots"],
   overview: ["Overview", "Real-time operational metrics and system health"],
   live: ["Live Conversations", "Real-time customer queue, AI streaming, and agent handoff"],
   history: ["Conversation History", "Searchable transcripts, summaries, and escalation logs"],
@@ -131,14 +131,12 @@ function arrayBufferToBase64(buf) {
 function prettyDocLabel(rawDoc) {
   const clean = String(rawDoc || "").split("(")[0].trim().split("#")[0].split("/").pop();
   const known = {
-    "refunds.md": "Refund Policy",
-    "warranty.md": "Hardware Warranty",
-    "billing_and_security.md": "Billing & Security Policy",
-    "troubleshooting_err502.md": "ERR_502 Troubleshooting Guide",
-    "shipping_eu.md": "EU Shipping Policy",
-    "shipping_us.md": "US Shipping Policy",
     "training_faq_dataset.csv": "Nullclass Training FAQ",
-    "kb_sample_addon_policy.md": "Express Replacement Policy",
+    "course_refund_policy.md": "Course Refund Policy",
+    "billing_and_security.md": "Billing, EMI & Security Policy",
+    "internship_and_certificate_policy.md": "Internship & Certification Policy",
+    "portal_and_lab_guide.md": "Portal & Lab Setup Guide",
+    "kb_sample_mentorship_addon.md": "Live Mentor Support Policy",
   };
   if (known[clean]) return known[clean];
   return clean
@@ -790,7 +788,7 @@ function renderAskChat() {
                 </svg>
               </div>
               <h2>Hi, I'm Rudra</h2>
-              <p>Ask me anything about orders, refunds, warranties, or troubleshooting — or attach an invoice, PDF, or screenshot.</p>
+              <p>Ask me anything about Nullclass courses, virtual internships, Power BI / SQL / Excel labs, or course refunds — or attach a receipt, PDF, or screenshot.</p>
               <div class="starter-grid">
                 ${STARTER_PROMPTS.map(
                   (s, i) => `
@@ -1547,7 +1545,7 @@ function openNewConversationModal() {
     `
       <form id="new-conv-form" class="form-stack">
         <div class="field"><label for="nc-cust">Customer ID</label><input id="nc-cust" type="text" value="cust-${Math.floor(100 + Math.random() * 900)}" required /></div>
-        <div class="field"><label for="nc-msg">Customer Message</label><textarea id="nc-msg" rows="3" required placeholder="e.g., What is the refund window for SKU-PRO-900?"></textarea></div>
+        <div class="field"><label for="nc-msg">Customer Message</label><textarea id="nc-msg" rows="3" required placeholder="e.g., Do you provide any virtual internship and refund policy?"></textarea></div>
         <div class="modal-actions">
           <button type="submit" class="btn btn-primary">Send to Rudra</button>
         </div>

@@ -1,14 +1,20 @@
 [
   {
-    "case_id": "refund_window",
-    "query": "What is the refund window for SKU-PRO-900?",
-    "expected_keywords": ["30 days", "refund"],
-    "expected_doc_ids": ["refunds.md"]
+    "case_id": "virtual_internship",
+    "query": "Do you provide any virtual internship?",
+    "expected_keywords": ["Yes"],
+    "expected_doc_ids": ["training_faq_dataset.csv"]
   },
   {
-    "case_id": "err_502",
-    "query": "How do I fix ERR_502 on SKU-PRO-900?",
-    "expected_keywords": ["gateway", "ERR_502"],
-    "expected_doc_ids": ["troubleshooting_err502.md"]
+    "case_id": "course_refund_policy",
+    "query": "What is the refund window for a course enrollment order?",
+    "expected_keywords": ["14 days", "refund"],
+    "expected_doc_ids": ["course_refund_policy.md"]
+  },
+  {
+    "case_id": "mac_powerbi",
+    "query": "How can I use PowerBI on my Mac system?",
+    "expected_keywords": ["VirtualBox", "Windows"],
+    "expected_doc_ids": ["training_faq_dataset.csv"]
   }
 ]

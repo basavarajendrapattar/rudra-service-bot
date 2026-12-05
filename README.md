@@ -147,8 +147,8 @@ export RUDRA_LLM_MODEL="gpt-4o-mini"
 ```bash
 python3 -m kb_pipeline --config kb_data/config.json seed-demo
 python3 -m kb_pipeline --config kb_data/config.json update
-python3 -m kb_pipeline --config kb_data/config.json query "What is the refund window for SKU-PRO-900?"
-python3 -m kb_pipeline --config kb_data/config.json rag-ask "How do I fix ERR_502?" --rag-dir kb_data/source_docs
+python3 -m kb_pipeline --config kb_data/config.json query "Do you provide any virtual internship?"
+python3 -m kb_pipeline --config kb_data/config.json rag-ask "How do I fix ERR_502 on the learning portal?" --rag-dir kb_data/source_docs
 python3 -m kb_pipeline --config kb_data/config.json multilingual-chat "Hola, quiero reembolso para ORD-123" --customer-id c1
 python3 -m kb_pipeline --config kb_data/config.json sentiment-chat "My card was charged twice on ORD-123" --conv-id c1
 python3 -m kb_pipeline --config kb_data/config.json create-ticket "Order ORD-123 failed with ERR_502" --customer-id c1 --email c1@example.com
