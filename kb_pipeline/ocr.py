@@ -7,7 +7,7 @@ import subprocess
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
 
 from .config import PipelineConfig
 from .media import (
@@ -46,10 +46,16 @@ class OCREngine(Protocol):
 
 
 class BuiltinOCREngine:
-    """Zero-dependency PDF/image analyzer with optional Tesseract/pdftotext CLI integration."""
+    """Zero-dependency PDF/image analyzer with optional Tesseract/pdftotext CLI and Gemini Vision."""
 
-    def __init__(self, *, use_system_binaries: bool = True) -> None:
+    def __init__(
+        self,
+        *,
+        use_system_binaries: bool = True,
+        llm_generator: Any | None = None,
+    ) -> None:
         self.use_system_binaries = use_system_binaries
+        self.llm_generator = llm_generator
 
     def extract(
         self,
@@ -84,6 +90,22 @@ class BuiltinOCREngine:
                 if proc.returncode == 0 and proc.stdout.strip():
                     text = proc.stdout.strip()
                     confidence = 0.85
+
+        if not text and quality.acceptable and self.llm_generator is not None:
+            mime_map = {
+                ".png": "image/png",
+                ".jpg": "image/jpeg",
+                ".jpeg": "image/jpeg",
+                ".webp": "image/webp",
+                ".bmp": "image/bmp",
+                ".gif": "image/gif",
+            }
+            vision_fn = getattr(self.llm_generator, "extract_image_text", None)
+            if callable(vision_fn) and getattr(self.llm_generator, "enabled", False):
+                vis_txt = vision_fn(content, mime_map.get(ext, "image/png"))
+                if vis_txt and vis_txt.strip():
+                    text = vis_txt.strip()
+                    confidence = 0.88
 
         if not quality.acceptable:
             confidence = min(confidence, 0.25)

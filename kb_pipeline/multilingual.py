@@ -24,14 +24,24 @@ from .security import SensitiveDataMasker
 # Built-in language packs (English + 5 additional languages; default config enables en, es, fr, de)
 _LANGUAGE_STOP_AND_CUES: dict[str, set[str]] = {
     "en": {
-        "the", "is", "are", "was", "my", "order", "refund", "where", "what",
+        "the", "is", "are", "was", "were", "my", "order", "refund", "where", "what",
         "when", "how", "please", "thank", "thanks", "want", "need", "help",
         "cancel", "status", "shipping", "warranty", "broken", "error", "meant",
-        "actually", "hello", "hi", "can", "you", "check", "for", "with",
-        "do", "we", "have", "an", "a", "should", "learn", "or", "which",
-        "use", "on", "in", "not", "does", "will", "this", "that", "from",
-        "any", "get", "there", "am", "course", "bootcamp", "internship",
-        "emi", "powerbi", "power", "tableau", "excel", "sql", "mac", "laptop",
+        "actually", "hello", "hi", "hey", "can", "could", "would", "you", "your",
+        "check", "for", "with", "do", "we", "have", "has", "had", "an", "a",
+        "should", "learn", "or", "which", "use", "using", "on", "in", "at", "to",
+        "of", "and", "not", "no", "yes", "does", "did", "will", "this", "that",
+        "these", "those", "from", "any", "some", "get", "give", "there", "here",
+        "am", "me", "us", "our", "it", "its", "they", "them", "who", "why",
+        "about", "explain", "tell", "show", "know", "between", "difference",
+        "unable", "issue", "problem", "wrong", "missing", "working", "work",
+        "support", "policy", "account", "price", "cost", "fee", "buy", "enroll",
+        "course", "courses", "bootcamp", "internship", "emi", "powerbi", "power",
+        "tableau", "excel", "sql", "mac", "windows", "laptop", "computer",
+        "system", "code", "formula", "pivot", "chart", "table", "data",
+        "database", "foreign", "key", "job", "assistance", "lifetime", "access",
+        "duration", "prerequisite", "discord", "microsoft", "nullclass",
+        "refunded", "charged", "twice", "double", "payment", "card", "invoice",
     },
     "es": {
         "hola", "mi", "pedido", "orden", "reembolso", "devolucion", "devolución",
@@ -432,6 +442,16 @@ class MultilingualChatEngine:
             )
 
         if total_score == 0.0:
+            has_pronounceable_ascii = bool(meaningful_words) and any(
+                re.search(r"[aeiouy]", w) for w in meaningful_words
+            )
+            if has_pronounceable_ascii and not non_ascii_letters and "en" in supported:
+                return LanguageDetection(
+                    primary_language="en",
+                    detected_languages=["en"],
+                    is_mixed=False,
+                    confidence=0.60,
+                )
             return LanguageDetection(
                 primary_language=fallback_lang,
                 detected_languages=[],
@@ -856,7 +876,24 @@ class MultilingualChatEngine:
             top_intent = sub_analyses[0].intent
             top_conf = max(s.intent_confidence for s in sub_analyses)
 
-            # Low intent confidence -> request clarification (unless pure correction confirming updated info)
+            has_kb_hit = any(
+                bool(sr.kb_answer.strip())
+                and not sr.kb_answer.lstrip().startswith(
+                    (
+                        "I could not find",
+                        "I do not have",
+                        "Refusing to answer",
+                        "I am not sufficiently confident",
+                    )
+                )
+                for sr in sub_analyses
+            )
+            if has_kb_hit and (top_intent == "unknown" or top_conf < self.config.min_intent_confidence):
+                if top_intent == "unknown":
+                    top_intent = "kb_faq"
+                top_conf = max(top_conf, 0.78)
+
+            # Low intent confidence -> request clarification (unless pure correction or grounded KB match)
             if (
                 top_conf < self.config.min_intent_confidence or top_intent == "unknown"
             ) and not corrected_fields:

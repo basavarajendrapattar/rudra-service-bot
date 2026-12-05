@@ -1025,10 +1025,17 @@ def create_http_server(
                 elif path == "/api/config":
                     app.pipeline._authorize(auth, Permission.VIEW_METRICS)
                     cfg = app.pipeline.config
+                    llm_gen = getattr(app.pipeline.rag, "llm_generator", None)
+                    gemini_status = (
+                        llm_gen.status_dict()
+                        if llm_gen is not None and callable(getattr(llm_gen, "status_dict", None))
+                        else {"enabled": False, "provider": "gemini", "model": "gemini-2.0-flash", "key_hint": ""}
+                    )
                     self._send_json(
                         200,
                         {
                             "bot_profile": app._ensure_bot_profile(),
+                            "gemini": gemini_status,
                             "pipeline_config": {
                                 "confidence_escalation_threshold": cfg.confidence_escalation_threshold,
                                 "min_accuracy": cfg.min_accuracy,
@@ -1334,6 +1341,20 @@ def create_http_server(
                     if "supported_languages" in pc:
                         cfg.supported_languages = tuple(pc["supported_languages"])
                     cfg.__post_init__()
+
+                    gem_payload = body.get("gemini")
+                    if isinstance(gem_payload, dict):
+                        llm_gen = getattr(app.pipeline.rag, "llm_generator", None)
+                        if llm_gen is not None and callable(getattr(llm_gen, "configure", None)):
+                            new_key = gem_payload.get("api_key")
+                            if gem_payload.get("clear_key"):
+                                llm_gen.configure(api_key="")
+                            elif isinstance(new_key, str) and new_key.strip():
+                                llm_gen.configure(api_key=new_key.strip())
+                            llm_gen.configure(
+                                model=gem_payload.get("model"),
+                                provider=gem_payload.get("provider"),
+                            )
 
                     sla_payload = body.get("sla_policy")
                     bh_payload = body.get("business_hours")

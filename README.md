@@ -116,7 +116,11 @@ export RUDRA_REQUIRE_TOKENS=true
 export RUDRA_ADMIN_TOKEN="your-strong-admin-secret"
 export RUDRA_OPS_TOKEN="your-strong-ops-secret"
 
-# Optional grounded LLM synthesis (falls back to deterministic RAG when unset)
+# Optional native Google Gemini AI (query comprehension, grounded replies & Vision OCR)
+export GEMINI_API_KEY="AIza..."
+export GEMINI_MODEL="gemini-2.0-flash"
+
+# Or any OpenAI-compatible endpoint (falls back to deterministic BM25 when unset)
 export RUDRA_LLM_API_KEY="sk-..."
 export RUDRA_LLM_ENDPOINT="https://api.openai.com/v1/chat/completions"
 export RUDRA_LLM_MODEL="gpt-4o-mini"

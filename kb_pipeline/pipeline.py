@@ -9,7 +9,7 @@ from .chatbot import ChatbotRuntime
 from .clock import Clock, SystemClock
 from .config import PipelineConfig
 from .ingestion import DocumentIngestor
-from .llm import LLMGenerator
+from .llm import LLMGenerator, OptionalHTTPLLMGenerator
 from .models import (
     AccessDeniedError,
     AttachmentInput,
@@ -118,7 +118,8 @@ class KnowledgeBasePipeline:
         self.clock: Clock = clock or SystemClock()
         self.backend: KnowledgeBackend = backend or LocalBM25Backend()
         self.eval_cases: list[EvalCase] = list(eval_cases or [])
-        self.ocr_engine: OCREngine = ocr_engine or BuiltinOCREngine()
+        effective_llm = llm_generator or OptionalHTTPLLMGenerator.from_env()
+        self.ocr_engine: OCREngine = ocr_engine or BuiltinOCREngine(llm_generator=effective_llm)
 
         self.access = AccessController(require_tokens=config.require_tokens)
         self.injection_detector = PromptInjectionDetector()
@@ -187,7 +188,7 @@ class KnowledgeBasePipeline:
             injection_detector=self.injection_detector,
             masker=self.masker,
             min_confidence=config.confidence_escalation_threshold,
-            llm_generator=llm_generator,
+            llm_generator=effective_llm,
         )
         self.sentiment_engine = SentimentEscalationEngine(
             state_dir=config.state_dir,

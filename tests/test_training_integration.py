@@ -71,6 +71,68 @@ class TrainingDatasetIntegrationTests(unittest.TestCase):
             self.assertIn(expected_fragment, reply, msg=f"Failed query: {query!r}")
             self.assertIn("training_faq_dataset.csv#row-", reply)
 
+        # 3. Everyday conversational questions never trigger false "could not determine language"
+        for natural_q, expected_sub in [
+            ("explain foreign key", "primary key"),
+            ("difference between Business Analyst and Data Analyst", "business"),
+            ("who are you", "Nullclass"),
+            ("tell me about lifetime access", "Yes"),
+        ]:
+            res = self.app.post_customer_message(self.cust, {"message": natural_q})
+            reply = res["conversation"]["turns"][-1]["text"]
+            self.assertNotIn("determine the language", reply)
+            self.assertIn(expected_sub.lower(), reply.lower(), msg=f"Failed: {natural_q!r}")
+
+    def test_gemini_query_understanding_vision_ocr_and_config_masking(self) -> None:
+        from kb_pipeline import AttachmentKind, BuiltinOCREngine, OptionalHTTPLLMGenerator, encode_png_grayscale
+
+        # 1. Runtime Gemini configuration masks API secret cleanly
+        llm = OptionalHTTPLLMGenerator()
+        llm.configure(api_key="AIzaSyDummyTestKey123456", model="gemini-2.0-flash", provider="gemini")
+        st = llm.status_dict()
+        self.assertTrue(st["enabled"])
+        self.assertEqual(st["key_hint"], "AIza...3456")
+        self.assertNotIn("DummyTestKey", st["key_hint"])
+
+        # 2. Gemini query understanding recovers indirect phrasing against KB
+        self.pipeline.run_update(self.adm)
+        self.app._sync_rag_snapshot()
+
+        class _GeminiStub:
+            enabled = True
+
+            def understand_query(self, query: str, language: str = "en") -> str | None:
+                if "apple machine" in query.lower():
+                    return "How can I use PowerBI on my Mac system?"
+                return None
+
+            def synthesize(self, query: str, snippets: list[str]) -> str | None:
+                return None
+
+            def extract_image_text(self, content: bytes, mime_type: str = "image/png") -> str | None:
+                return "Order ID: ORD-8844 Date: 2026-11-10 Amount: $49.00"
+
+        stub = _GeminiStub()
+        self.pipeline.rag.llm_generator = stub
+        ans = self.pipeline.ask_rag("Can I install bi software on my apple machine?", auth=self.cust)
+        self.assertEqual(ans.status, "answered")
+        self.assertIn("VirtualBox", ans.answer)
+
+        # 3. BuiltinOCREngine invokes Vision OCR when tesseract binary is absent
+        sharp_png = encode_png_grayscale(
+            [[240 if ((r // 4 + c // 4) % 2 == 0) else 15 for c in range(48)] for r in range(48)]
+        )
+        ocr = BuiltinOCREngine(use_system_binaries=False, llm_generator=stub)
+        ocr_res = ocr.extract(
+            content=sharp_png,
+            filename="receipt.png",
+            ext=".png",
+            kind=AttachmentKind.INVOICE,
+            config=self.config,
+        )
+        self.assertIn("ORD-8844", ocr_res.text)
+        self.assertGreater(ocr_res.confidence, 0.80)
+
 
 if __name__ == "__main__":
     unittest.main()

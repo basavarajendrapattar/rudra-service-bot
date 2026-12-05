@@ -2045,9 +2045,32 @@ function renderConfig(cfg) {
   const pc = cfg.pipeline_config;
   const sla = cfg.sla_policy;
   const bh = cfg.business_hours;
+  const gem = cfg.gemini || { enabled: false, provider: "gemini", model: "gemini-2.0-flash", key_hint: "" };
   const body = document.getElementById("workspace-body");
   body.innerHTML = `
     <form id="bot-config-form" class="form-stack">
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">Google Gemini AI Integration</h2>
+          ${gem.enabled ? `<span class="pill pill-success">Active · ${esc(gem.model)} (${esc(gem.key_hint)})</span>` : `<span class="pill pill-neutral">Offline Grounded Mode</span>`}
+        </div>
+        <div class="card-body form-grid">
+          <div class="field">
+            <label>Gemini Model</label>
+            <select id="cfg-gem-model">
+              ${["gemini-2.0-flash", "gemini-1.5-flash", "gemini-1.5-pro", "gemini-pro"]
+                .map((m) => `<option value="${m}" ${gem.model === m ? "selected" : ""}>${m}</option>`)
+                .join("")}
+            </select>
+          </div>
+          <div class="field">
+            <label>Gemini API Key (GEMINI_API_KEY / GOOGLE_API_KEY)</label>
+            <input id="cfg-gem-key" type="password" autocomplete="off" placeholder="${gem.enabled ? `Configured (${esc(gem.key_hint)}) — leave blank to keep` : "Paste AIza... key or set GEMINI_API_KEY env var"}" />
+          </div>
+          <div class="muted-xs" style="grid-column:1/-1">When enabled, Gemini enhances query comprehension, natural grounded answers, and Vision OCR for uploaded images while all outputs stay claim-verified and PII-masked.</div>
+        </div>
+      </div>
+
       <div class="card">
         <div class="card-header"><h2 class="card-title">Bot Identity &amp; Fallback Behavior</h2></div>
         <div class="card-body form-grid">
@@ -2107,6 +2130,11 @@ function renderConfig(cfg) {
             welcome_message: document.getElementById("cfg-welcome").value.trim(),
             escalation_fallback_message: document.getElementById("cfg-fallback").value.trim(),
           },
+          gemini: {
+            provider: "gemini",
+            model: document.getElementById("cfg-gem-model").value,
+            api_key: document.getElementById("cfg-gem-key").value.trim(),
+          },
           pipeline_config: {
             confidence_escalation_threshold: Number(document.getElementById("cfg-conf").value),
             min_accuracy: Number(document.getElementById("cfg-acc").value),
@@ -2135,6 +2163,7 @@ function renderConfig(cfg) {
         }),
       });
       toast("Configuration saved and active SLAs re-evaluated", "success");
+      loadConfig();
     } catch (err) {
       toast(err.message, "error");
     }

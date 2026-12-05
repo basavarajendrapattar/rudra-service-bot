@@ -649,6 +649,16 @@ class RAGKnowledgeAssistant:
                         hits, raw_conf = q_hits, q_conf
                         bm25_query = q_only
 
+        if (not hits or raw_conf < self.min_confidence) and self.llm_generator is not None and getattr(self.llm_generator, "enabled", False):
+            rewritten = getattr(self.llm_generator, "understand_query", lambda *_: None)(bm25_query)
+            if rewritten and rewritten.strip().lower() != bm25_query.strip().lower():
+                rw_hits, rw_conf = self.backend.retrieve(
+                    rewritten, chunks, top_k=max(5, len(eligible_docs))
+                )
+                if rw_conf > raw_conf:
+                    hits, raw_conf = rw_hits, rw_conf
+                    bm25_query = rewritten
+
         if not hits or raw_conf < self.min_confidence:
             return RAGAnswer(
                 query=query,
@@ -670,8 +680,14 @@ class RAGKnowledgeAssistant:
                 excluded_counts=excluded,
             )
 
-        # 3. Conflict resolution & ambiguity detection across matched documents
-        matched_doc_ids = list(dict.fromkeys(h.chunk.doc_id for h in hits))
+        # 3. Conflict resolution & ambiguity detection across strong matched documents
+        top_score = hits[0].combined_score
+        strong_hits = [
+            h
+            for h in hits
+            if h.combined_score >= max(self.min_confidence, top_score * 0.75)
+        ] or [hits[0]]
+        matched_doc_ids = list(dict.fromkeys(h.chunk.doc_id for h in strong_hits))
         matched_docs = [doc_map[did][0] for did in matched_doc_ids]
 
         # Check if multiple distinct non-global regions or products matched when user didn't specify
