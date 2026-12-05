@@ -958,6 +958,8 @@ class KnowledgeBasePipeline:
         region: str | None = None,
         product: str | None = None,
         resolved: bool = False,
+        precomputed_policy_core: str | None = None,
+        precomputed_cited_doc_ids: list[str] | None = None,
     ) -> SentimentChatOutcome:
         """Process a customer message with multilingual sentiment, tone adjustment, and escalation routing."""
         if self.config.require_auth_for_queries or auth is not None:
@@ -967,7 +969,10 @@ class KnowledgeBasePipeline:
             actor = customer_id or "anonymous"
 
         cited_doc_ids: list[str] = []
-        if use_rag:
+        if precomputed_policy_core is not None:
+            policy_core = precomputed_policy_core
+            cited_doc_ids = list(precomputed_cited_doc_ids or [])
+        elif use_rag:
             rag_resp = self.rag.answer(
                 message, auth=auth, region=region, product=product
             )

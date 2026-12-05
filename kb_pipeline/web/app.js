@@ -770,9 +770,14 @@ function bindAskEvents() {
     const file = e.target.files?.[0];
     if (!file) return;
     const buf = await file.arrayBuffer();
+    const lowerName = file.name.toLowerCase();
+    let inferredKind = "invoice";
+    if (lowerName.endsWith(".pdf")) inferredKind = "pdf";
+    else if (lowerName.includes("product")) inferredKind = "product_image";
+    else if (lowerName.includes("screen") || lowerName.includes("err")) inferredKind = "screenshot";
     state.askPendingFile = {
       filename: file.name,
-      kind: file.name.toLowerCase().endsWith(".pdf") ? "pdf" : "invoice",
+      kind: inferredKind,
       content_base64: arrayBufferToBase64(buf),
     };
     renderAskChat();
@@ -849,7 +854,11 @@ function bindAskEvents() {
           }),
         });
         upsertConversationInList(res.conversation);
-        toast(res.multimodal.answer, res.multimodal.status === "rejected" ? "error" : "info");
+        if (res.multimodal?.status === "rejected") {
+          toast("Attachment blocked or rejected", "error");
+        } else if (res.multimodal?.queued) {
+          toast("Attachment queued for background analysis", "info");
+        }
       } else {
         const res = await api("/api/conversations", {
           method: "POST",

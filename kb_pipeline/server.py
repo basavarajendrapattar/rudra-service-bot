@@ -1100,17 +1100,29 @@ def create_http_server(
                         content=raw_bytes,
                         kind=AttachmentKind(body.get("kind", "image")),
                     )
+                    raw_msg = str(body.get("message") or "").strip()
                     mm_resp = app.pipeline.analyze_request(
-                        str(body.get("message", "Please review attachment")),
+                        raw_msg or "Please review attachment",
                         attachments=[att],
                         auth=auth,
                     )
-                    app.pipeline.chat_with_sentiment(
+                    outcome = app.pipeline.chat_with_sentiment(
                         conversation_id=cid,
                         customer_id=eff_customer,
-                        message=f"[Attachment: {att.filename}] {body.get('message', '')}".strip(),
+                        message=f"[Attachment: {att.filename}] {raw_msg}".strip(),
                         auth=auth,
+                        precomputed_policy_core=mm_resp.answer,
+                        precomputed_cited_doc_ids=mm_resp.cited_doc_ids,
                     )
+                    if mm_resp.escalated and not outcome.escalated:
+                        _, sec_esc = app.pipeline.sentiment_engine.manual_escalate(
+                            conversation_id=cid,
+                            actor="security_policy",
+                            reason=mm_resp.escalation_reason or "Escalated during attachment inspection",
+                        )
+                        app.events.publish("escalation_triggered", asdict(sec_esc))
+                    elif outcome.escalated and outcome.escalation is not None:
+                        app.events.publish("escalation_triggered", asdict(outcome.escalation))
                     conv = app.pipeline.sentiment_engine.get_conversation(cid)
                     payload = app._serialize_conversation(conv, include_sources=(auth.role != Role.CHATBOT_USER)) if conv else {}
                     app.events.publish("conversation_updated", payload)

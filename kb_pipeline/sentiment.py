@@ -568,6 +568,16 @@ class SentimentEscalationEngine:
                     1,
                 )
 
+            if escalation is not None and "escalat" not in adjusted.lower():
+                esc_note = (
+                    "[Priority Escalation: Routed to our on-call specialist team for immediate review.]"
+                    if queue_type == "on_call_queue"
+                    else "[Priority Escalation: This issue has been escalated to a human specialist for immediate review.]"
+                )
+                adjusted = f"{adjusted} {esc_note}".strip()
+                if conv.turns and conv.turns[-1].get("sender") == "bot":
+                    conv.turns[-1]["text"] = self.masker.mask(adjusted).masked_text
+
             convs[conversation_id] = asdict(conv)
             self._save_json(self._conversations_path, convs)
 

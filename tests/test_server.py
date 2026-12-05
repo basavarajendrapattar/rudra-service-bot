@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import tempfile
 import threading
@@ -374,6 +375,98 @@ class RudraServerTests(unittest.TestCase):
         with self.assertRaises(HTTPError) as ctx:
             urlopen(req_forb, timeout=5)
         self.assertEqual(ctx.exception.code, 403)
+
+    def test_attachment_reply_and_duplicate_charge_escalation(self) -> None:
+        import zlib
+        from kb_pipeline import AccessLevel, AuthContext, RAGDocType, RAGDocument, RAGDocumentMetadata, Role
+
+        adm_ctx = AuthContext("admin", Role.ADMIN, "rudra-admin")
+        self.pipeline.add_rag_document(
+            adm_ctx,
+            RAGDocument(
+                doc_id="err502.md",
+                title="ERR_502 Guide",
+                content="Error code ERR_502 on SKU-PRO-900 requires restarting the gateway module.",
+                metadata=RAGDocumentMetadata(
+                    doc_type=RAGDocType.TROUBLESHOOTING,
+                    doc_version="1.0",
+                    product="SKU-PRO-900",
+                    region="GLOBAL",
+                    access_level=AccessLevel.PUBLIC,
+                    effective_date="2026-01-01",
+                ),
+            ),
+        )
+        _, adm = self._req("POST", "/api/auth/login", {"user_id": "admin", "token": "rudra-admin"})
+        _, cust = self._req("POST", "/api/auth/login", {"user_id": "customer", "token": "rudra-user"})
+        self._req(
+            "POST",
+            "/api/kb/upload",
+            {
+                "filename": "err502.md",
+                "content": "Error code ERR_502 on SKU-PRO-900 requires restarting the gateway module.",
+            },
+            token=adm["token"],
+        )
+        tok = cust["token"]
+
+        # 1. Duplicate charge triggers escalation AND clearly informs customer in chat bubble (even in RAG mode)
+        code_dup, dup_res = self._req(
+            "POST",
+            "/api/conversations",
+            {"message": "I think my card was charged twice for order ORD-200."},
+            token=tok,
+        )
+        self.assertEqual(code_dup, 200)
+        self.assertTrue(dup_res["outcome"]["escalated"])
+        self.assertTrue(dup_res["conversation"]["escalated"])
+        bot_reply = dup_res["conversation"]["turns"][-1]["text"]
+        self.assertIn("escalat", bot_reply.lower())
+
+        # 2. Unsafe attachment rejection is stored in the chat turn (not replaced by KB fallback)
+        cid = dup_res["conversation"]["conversation_id"]
+        bad_b64 = base64.b64encode(b"<script>alert('xss')</script>").decode("ascii")
+        code_att, att_res = self._req(
+            "POST",
+            f"/api/conversations/{cid}/attachment",
+            {
+                "filename": "unsafe_script_fake.png",
+                "kind": "invoice",
+                "content_base64": bad_b64,
+                "message": "Please check unsafe_script_fake.png",
+            },
+            token=tok,
+        )
+        self.assertEqual(code_att, 200)
+        self.assertEqual(att_res["multimodal"]["status"], "rejected")
+        att_bot_reply = att_res["conversation"]["turns"][-1]["text"]
+        self.assertIn("rejected as unsafe", att_bot_reply)
+        self.assertNotIn("ERR_502", att_bot_reply)
+
+        # 3. Valid PDF attachment extracts text and answers from KB in chat turn
+        stream = zlib.compress(b"BT /F1 12 Tf 50 750 Td (Product: SKU-PRO-900 Error Code: ERR_502) Tj ET")
+        pdf_bytes = (
+            b"%PDF-1.4\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n"
+            b"2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n"
+            b"3 0 obj << /Type /Page /Parent 2 0 R /Contents 4 0 R >> endobj\n"
+            + f"4 0 obj << /Filter /FlateDecode /Length {len(stream)} >>\nstream\n".encode("latin-1")
+            + stream
+            + b"\nendstream\nendobj\n%%EOF\n"
+        )
+        code_pdf, pdf_res = self._req(
+            "POST",
+            f"/api/conversations/{cid}/attachment",
+            {
+                "filename": "error_report.pdf",
+                "kind": "pdf",
+                "content_base64": base64.b64encode(pdf_bytes).decode("ascii"),
+                "message": "Check error_report.pdf",
+            },
+            token=tok,
+        )
+        self.assertEqual(code_pdf, 200)
+        pdf_bot_reply = pdf_res["conversation"]["turns"][-1]["text"]
+        self.assertIn("restarting the gateway module", pdf_bot_reply.lower())
 
 
 if __name__ == "__main__":

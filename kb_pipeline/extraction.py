@@ -54,9 +54,9 @@ _LABELED_PRODUCT_RE = re.compile(
 )
 
 _ERROR_CODE_PATTERNS: list[re.Pattern[str]] = [
-    re.compile(r"\b((?:ERR|ERROR)[_-]?[A-Z0-9]{2,12})\b", re.IGNORECASE),
+    re.compile(r"\b((?:ERR|ERROR)[_-]?[A-Z0-9]*\d[A-Z0-9_-]{0,12})\b", re.IGNORECASE),
     re.compile(
-        r"\b(?:error\s*code|err\s*code|code)\s*[:=#-]?\s*([A-Z0-9_-]{3,20})\b",
+        r"\b(?:error\s*code|err\s*code|code)\s*[:=#-]?\s*([A-Z0-9_-]*\d[A-Z0-9_-]{1,18})\b",
         re.IGNORECASE,
     ),
     re.compile(r"\b(HTTP\s*[45]\d{2}|0x[0-9A-Fa-f]{4,8}|E\d{3,6}|E_[A-Z0-9_]{2,20})\b"),
