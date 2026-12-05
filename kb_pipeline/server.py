@@ -5,12 +5,13 @@ from __future__ import annotations
 import base64
 import json
 import mimetypes
+import os
 import queue
 import secrets
 import threading
 import time
 import uuid
-from collections import Counter
+from collections import Counter, deque
 from dataclasses import asdict
 from datetime import datetime
 from http import HTTPStatus
@@ -84,6 +85,29 @@ class EventBus:
                 self._subscribers.pop(sub_id, None)
 
 
+class SlidingWindowRateLimiter:
+    """Thread-safe sliding-window rate limiter to protect auth and chat endpoints."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._hits: dict[str, deque[float]] = {}
+
+    def allow(
+        self, key: str, *, limit: int, window_seconds: float = 60.0
+    ) -> tuple[bool, int]:
+        now = time.monotonic()
+        cutoff = now - window_seconds
+        with self._lock:
+            q = self._hits.setdefault(key, deque())
+            while q and q[0] <= cutoff:
+                q.popleft()
+            if len(q) >= limit:
+                retry_after = max(1, int(window_seconds - (now - q[0])) + 1)
+                return False, retry_after
+            q.append(now)
+            return True, 0
+
+
 class RudraBackendApp:
     """Application state, session auth, SSE bus, and real-time API handlers around KnowledgeBasePipeline."""
 
@@ -96,18 +120,24 @@ class RudraBackendApp:
         self.pipeline = pipeline
         self.bootstrap_demo_users = bootstrap_demo_users
         self.events = EventBus()
+        self.rate_limiter = SlidingWindowRateLimiter()
         self._lock = threading.Lock()
         self._sessions: dict[str, AuthContext] = {}
         self._demo_credentials: dict[str, str] = {}
         self._processing_docs: set[str] = set()
 
+        env_req_tokens = os.environ.get("RUDRA_REQUIRE_TOKENS", "").strip().lower()
+        if env_req_tokens in ("1", "true", "yes"):
+            self.pipeline.config.require_tokens = True
+            self.pipeline.access._require_tokens = True
+
         if bootstrap_demo_users and not self.pipeline.access._principals:
             demo_users = [
-                ("admin", Role.ADMIN, "rudra-admin"),
-                ("operator", Role.OPERATOR, "rudra-ops"),
-                ("editor", Role.EDITOR, "rudra-editor"),
-                ("viewer", Role.VIEWER, "rudra-viewer"),
-                ("customer", Role.CHATBOT_USER, "rudra-user"),
+                ("admin", Role.ADMIN, os.environ.get("RUDRA_ADMIN_TOKEN") or "rudra-admin"),
+                ("operator", Role.OPERATOR, os.environ.get("RUDRA_OPS_TOKEN") or "rudra-ops"),
+                ("editor", Role.EDITOR, os.environ.get("RUDRA_EDITOR_TOKEN") or "rudra-editor"),
+                ("viewer", Role.VIEWER, os.environ.get("RUDRA_VIEWER_TOKEN") or "rudra-viewer"),
+                ("customer", Role.CHATBOT_USER, os.environ.get("RUDRA_USER_TOKEN") or "rudra-user"),
             ]
             for uid, r, tok in demo_users:
                 self.pipeline.access.register_principal(uid, r, tok)
@@ -283,6 +313,8 @@ class RudraBackendApp:
 
     def get_overview(self, auth: AuthContext) -> dict[str, Any]:
         self.pipeline._authorize(auth, Permission.VIEW_METRICS)
+        for esc in self.pipeline.sentiment_engine.evaluate_unresolved_conversations():
+            self.events.publish("escalation_triggered", asdict(esc))
         convs = self.pipeline.sentiment_engine.list_conversations()
         escs = self.pipeline.sentiment_engine.list_escalations()
         metrics = self.pipeline.metrics.summary()
@@ -423,6 +455,8 @@ class RudraBackendApp:
             self.pipeline._authorize(auth, Permission.QUERY)
         else:
             self.pipeline._authorize(auth, Permission.VIEW_METRICS)
+        for esc in self.pipeline.sentiment_engine.evaluate_unresolved_conversations():
+            self.events.publish("escalation_triggered", asdict(esc))
         convs = self.pipeline.sentiment_engine.list_conversations()
 
         status_f = params.get("status", ["all"])[0].lower()
@@ -725,6 +759,32 @@ def create_http_server(
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("X-Frame-Options", "DENY")
             self.send_header("Referrer-Policy", "strict-origin-when-cross-origin")
+            self.send_header("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+            self.send_header(
+                "Content-Security-Policy",
+                "default-src 'self'; style-src 'self' 'unsafe-inline'; "
+                "script-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'",
+            )
+
+        def _client_ip(self) -> str:
+            fwd = self.headers.get("X-Forwarded-For", "").split(",")[0].strip()
+            return fwd or (self.client_address[0] if self.client_address else "unknown")
+
+        def _check_rate_limit(self, bucket: str, *, limit: int) -> bool:
+            allowed, retry_after = app.rate_limiter.allow(
+                f"{bucket}:{self._client_ip()}", limit=limit, window_seconds=60.0
+            )
+            if not allowed:
+                raw = json.dumps({"error": "Rate limit exceeded", "retry_after_seconds": retry_after}).encode("utf-8")
+                self.send_response(429)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Content-Length", str(len(raw)))
+                self.send_header("Retry-After", str(retry_after))
+                self._send_security_headers()
+                self.end_headers()
+                self.wfile.write(raw)
+                return False
+            return True
 
         def _send_json(self, status: int, payload: Any) -> None:
             raw = json.dumps(payload, default=str).encode("utf-8")
@@ -781,6 +841,7 @@ def create_http_server(
             self.send_response(200)
             self.send_header("Content-Type", f"{mime or 'application/octet-stream'}; charset=utf-8")
             self.send_header("Content-Length", str(len(data)))
+            self._send_security_headers()
             self.end_headers()
             self.wfile.write(data)
 
@@ -1017,6 +1078,8 @@ def create_http_server(
             params = parse_qs(parsed.query)
 
             if path == "/api/auth/login":
+                if not self._check_rate_limit("auth_login", limit=30):
+                    return
                 try:
                     body = self._read_json()
                     res = app.login(str(body.get("user_id", "")), str(body.get("token", "")))
@@ -1046,6 +1109,8 @@ def create_http_server(
             try:
                 body = self._read_json()
                 if path == "/api/conversations":
+                    if not self._check_rate_limit("chat", limit=180):
+                        return
                     self._send_json(200, app.post_customer_message(auth, body))
                 elif path.startswith("/api/conversations/") and path.endswith("/agent-reply"):
                     cid = unquote(path[len("/api/conversations/") : -len("/agent-reply")])
@@ -1181,7 +1246,14 @@ def create_http_server(
                     self._send_json(200, rec.to_dict())
                 elif path == "/api/tickets/evaluate-slas":
                     res = app.pipeline.evaluate_ticket_slas(auth)
+                    for esc in app.pipeline.sentiment_engine.evaluate_unresolved_conversations():
+                        app.events.publish("escalation_triggered", asdict(esc))
                     self._send_json(200, [asdict(t) for t in res])
+                elif path == "/api/escalations/evaluate":
+                    escs = app.pipeline.evaluate_sentiment_escalations(auth)
+                    for esc in escs:
+                        app.events.publish("escalation_triggered", asdict(esc))
+                    self._send_json(200, [asdict(e) for e in escs])
                 elif path == "/api/agents":
                     ag = SupportAgent(
                         agent_id=str(body["agent_id"]),
@@ -1337,7 +1409,8 @@ def serve_forever(
     if config.source_dir.exists() and any(config.source_dir.iterdir()):
         if pipeline.versions.get_active_version_id() is None:
             try:
-                pipeline.run_update(AuthContext("admin", Role.ADMIN, "rudra-admin"))
+                adm_tok = os.environ.get("RUDRA_ADMIN_TOKEN") or "rudra-admin"
+                pipeline.run_update(AuthContext("admin", Role.ADMIN, adm_tok))
             except (MaintenanceWindowError, PipelineError):
                 pass
         app._sync_rag_snapshot()

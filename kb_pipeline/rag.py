@@ -13,6 +13,7 @@ from typing import Any
 from .clock import Clock, SystemClock
 from .extraction import extract_entities
 from .ingestion import chunk_text, tokenize
+from .llm import LLMGenerator, OptionalHTTPLLMGenerator
 from .models import DocumentChunk, DocumentRecord
 from .monitoring import AuditLogger, MetricsCollector
 from .retriever import LocalBM25Backend, content_tokens, synthesize_grounded_answer
@@ -323,6 +324,7 @@ class RAGKnowledgeAssistant:
         masker: SensitiveDataMasker | None = None,
         backend: LocalBM25Backend | None = None,
         min_confidence: float = 0.35,
+        llm_generator: LLMGenerator | None = None,
     ) -> None:
         self.clock: Clock = clock or SystemClock()
         self.metrics = metrics
@@ -331,6 +333,7 @@ class RAGKnowledgeAssistant:
         self.masker = masker or SensitiveDataMasker()
         self.backend = backend or LocalBM25Backend()
         self.min_confidence = min_confidence
+        self.llm_generator: LLMGenerator | None = llm_generator or OptionalHTTPLLMGenerator.from_env()
         self._docs: dict[str, RAGDocument] = {}
 
     def add_document(self, doc: RAGDocument) -> None:
@@ -730,6 +733,20 @@ class RAGKnowledgeAssistant:
 
         raw_answer = synthesize_grounded_answer(bm25_query, selected_hits, max_sentences=3)
         masked_answer = self.masker.mask(raw_answer).masked_text
+
+        # Optional LLM polish (runs only when RUDRA_LLM_API_KEY / generator is enabled)
+        # and accepts the rewrite ONLY if all claims verify against source chunks.
+        if self.llm_generator is not None and getattr(self.llm_generator, "enabled", True):
+            llm_candidate = self.llm_generator.synthesize(
+                query, [h.chunk.text for h in selected_hits]
+            )
+            if llm_candidate:
+                llm_masked = self.masker.mask(llm_candidate).masked_text
+                llm_ver = verify_claims_against_chunks(
+                    llm_masked, [h.chunk for h in selected_hits]
+                )
+                if llm_ver.all_supported:
+                    masked_answer = llm_masked
 
         # Verify answer claims against selected chunks
         verification = verify_claims_against_chunks(

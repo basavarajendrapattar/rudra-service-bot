@@ -5,6 +5,7 @@ from .clock import Clock, SimulatedClock, SystemClock
 from .config import PipelineConfig
 from .extraction import compare_evidence, extract_entities
 from .ingestion import DocumentIngestor
+from .llm import LLMGenerator, OptionalHTTPLLMGenerator
 from .media import assess_image_quality, encode_png_grayscale, extract_pdf_text, validate_attachment_bytes
 from .models import (
     AccessDeniedError,
@@ -132,6 +133,8 @@ __all__ = [
     "HealthCheckResult",
     "ImageQualityReport",
     "IngestionReport",
+    "LLMGenerator",
+    "OptionalHTTPLLMGenerator",
     "KnowledgeBackend",
     "KnowledgeBasePipeline",
     "LanguageDetection",

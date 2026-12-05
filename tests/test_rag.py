@@ -378,6 +378,40 @@ class RAGAssistantTests(unittest.TestCase):
         self.assertIn("AES-256", payload["answer"])
         self.assertEqual(payload["cited_doc_ids"], ["faq.md"])
 
+    def test_optional_llm_synthesis_guardrail_rejects_hallucinations(self) -> None:
+        self._seed_rag_corpus()
+
+        class _StubLLM:
+            enabled = True
+
+            def __init__(self, reply: str) -> None:
+                self.reply = reply
+
+            def synthesize(self, query: str, snippets: list[str]) -> str | None:
+                return self.reply
+
+        # 1. Grounded paraphrase using verified facts is accepted cleanly
+        self.pipeline.rag.llm_generator = _StubLLM(
+            "Standard refunds are processed within 30 days of purchase."
+        )
+        ok_ans = self.pipeline.ask_rag(
+            "What is the current refund window for SKU-PRO-900?", auth=self.cust
+        )
+        self.assertEqual(ok_ans.status, "answered")
+        self.assertIn("30 days", ok_ans.answer)
+        self.assertNotIn("90 days", ok_ans.answer)
+
+        # 2. Hallucinated LLM claim (invented 90 days) is blocked by verifier -> falls back safely
+        self.pipeline.rag.llm_generator = _StubLLM(
+            "Customers receive 90 days for all refunds."
+        )
+        safe_ans = self.pipeline.ask_rag(
+            "What is the current refund window for SKU-PRO-900?", auth=self.cust
+        )
+        self.assertEqual(safe_ans.status, "answered")
+        self.assertIn("30 days", safe_ans.answer)
+        self.assertNotIn("90 days", safe_ans.answer)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -9,6 +9,7 @@ from .chatbot import ChatbotRuntime
 from .clock import Clock, SystemClock
 from .config import PipelineConfig
 from .ingestion import DocumentIngestor
+from .llm import LLMGenerator
 from .models import (
     AccessDeniedError,
     AttachmentInput,
@@ -111,6 +112,7 @@ class KnowledgeBasePipeline:
         ocr_engine: OCREngine | None = None,
         sla_policy: SLAPolicy | None = None,
         business_hours: BusinessHoursConfig | None = None,
+        llm_generator: LLMGenerator | None = None,
     ) -> None:
         self.config = config
         self.clock: Clock = clock or SystemClock()
@@ -185,6 +187,7 @@ class KnowledgeBasePipeline:
             injection_detector=self.injection_detector,
             masker=self.masker,
             min_confidence=config.confidence_escalation_threshold,
+            llm_generator=llm_generator,
         )
         self.sentiment_engine = SentimentEscalationEngine(
             state_dir=config.state_dir,

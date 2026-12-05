@@ -2,6 +2,11 @@ FROM python:3.13-slim
 
 WORKDIR /app
 
+# Install Tesseract OCR so uploaded PNG/JPEG screenshots and invoices extract text in production
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends tesseract-ocr \
+    && rm -rf /var/lib/apt/lists/*
+
 COPY pyproject.toml README.md ./
 COPY kb_pipeline ./kb_pipeline
 COPY samples ./samples

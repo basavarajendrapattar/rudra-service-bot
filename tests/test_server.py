@@ -538,6 +538,63 @@ class RudraServerTests(unittest.TestCase):
             any(d.doc_id == "warranty.md" for d in self.pipeline.rag.list_documents())
         )
 
+    def test_rate_limiting_env_tokens_csp_and_live_15m_escalation(self) -> None:
+        import os
+
+        # 1. Verify CSP and Permissions-Policy security headers on UI & API responses
+        with urlopen(f"{self.base}/", timeout=5) as r:
+            self.assertEqual(r.status, 200)
+            self.assertIsNotNone(r.headers.get("Content-Security-Policy"))
+            self.assertIsNotNone(r.headers.get("Permissions-Policy"))
+
+        # 2. Simulate customer negative message and >15m unresolved auto-escalation via API
+        _, cust = self._req("POST", "/api/auth/login", {"user_id": "customer", "token": "rudra-user"})
+        _, adm = self._req("POST", "/api/auth/login", {"user_id": "admin", "token": "rudra-admin"})
+        _, neg_res = self._req(
+            "POST",
+            "/api/conversations",
+            {"message": "My shipment has an error and arrived damaged."},
+            token=cust["token"],
+        )
+        self.assertFalse(neg_res["outcome"]["escalated"])
+        self.clock.advance(minutes=17)
+        code_eval, escs = self._req("POST", "/api/escalations/evaluate", {}, token=adm["token"])
+        self.assertEqual(code_eval, 200)
+        self.assertEqual(len(escs), 1)
+        self.assertEqual(escs[0]["activated_condition"], "unresolved_negative_over_15m")
+
+        # 3. Rate limiter returns HTTP 429 when limit exceeded
+        for _ in range(30):
+            self.app.rate_limiter.allow("auth_login:127.0.0.1", limit=30, window_seconds=60.0)
+        code_429, body_429 = self._req(
+            "POST", "/api/auth/login", {"user_id": "customer", "token": "rudra-user"}
+        )
+        self.assertEqual(code_429, 429)
+        self.assertIn("Rate limit", body_429["error"])
+
+        # 4. Environment variable token lockdown overrides defaults
+        ws_env = Path(self.tmp.name) / "env_ws"
+        prev_req = os.environ.get("RUDRA_REQUIRE_TOKENS")
+        prev_adm = os.environ.get("RUDRA_ADMIN_TOKEN")
+        try:
+            os.environ["RUDRA_REQUIRE_TOKENS"] = "true"
+            os.environ["RUDRA_ADMIN_TOKEN"] = "super-prod-secret"
+            cfg_env = PipelineConfig(workspace_dir=ws_env, require_tokens=False)
+            pipe_env = KnowledgeBasePipeline(cfg_env, clock=self.clock)
+            app_env = RudraBackendApp(pipe_env, bootstrap_demo_users=True)
+            self.assertFalse(app_env.demo_available())
+            login_ok = app_env.login("admin", "super-prod-secret")
+            self.assertEqual(login_ok["user_id"], "admin")
+        finally:
+            if prev_req is None:
+                os.environ.pop("RUDRA_REQUIRE_TOKENS", None)
+            else:
+                os.environ["RUDRA_REQUIRE_TOKENS"] = prev_req
+            if prev_adm is None:
+                os.environ.pop("RUDRA_ADMIN_TOKEN", None)
+            else:
+                os.environ["RUDRA_ADMIN_TOKEN"] = prev_adm
+
 
 if __name__ == "__main__":
     unittest.main()

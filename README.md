@@ -1,11 +1,13 @@
 # Rudra — The Service Bot
 
-[![Rudra CI](https://github.com/OWNER/REPO/actions/workflows/ci.yml/badge.svg)](https://github.com/OWNER/REPO/actions/workflows/ci.yml)
+[![Rudra CI](https://github.com/basavarajendrapattar/rudra-service-bot/actions/workflows/ci.yml/badge.svg)](https://github.com/basavarajendrapattar/rudra-service-bot/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/python-3.11%2B-blue)
 ![Dependencies](https://img.shields.io/badge/dependencies-zero%20external-brightgreen)
 ![License](https://img.shields.io/badge/license-MIT-lightgrey)
 
-**Rudra — The Service Bot** is an enterprise-grade, zero-dependency Python customer service AI platform featuring a real-time Server-Sent Events (SSE) web UI, role-based portals, automated knowledge-base lifecycle management, multimodal OCR/PDF intake, SLA-aware support ticketing, metadata-governed RAG, and multilingual sentiment & escalation handling.
+**Rudra — The Service Bot** is an enterprise-grade, zero-dependency Python customer service AI platform featuring a real-time Server-Sent Events (SSE) web UI (with Light & Dark mode), role-based portals, automated knowledge-base lifecycle management, multimodal OCR/PDF intake, SLA-aware support ticketing, metadata-governed RAG, multilingual sentiment & escalation handling, optional LLM synthesis guardrails, and production security hardening.
+
+> **Internship Project Lineage:** Built as an end-to-end extension of the core training customer-service knowledge pipeline into a complete multi-module platform covering automated KB monitoring/versioning, multimodal invoice/image verification, business-hours SLA ticketing, temporal & RBAC RAG, multilingual NLU/sentiment, and a role-isolated SaaS web application.
 
 ---
 
@@ -66,8 +68,8 @@ flowchart LR
 
 ```bash
 # Clone the repository
-git clone https://github.com/OWNER/REPO.git
-cd REPO
+git clone https://github.com/basavarajendrapattar/rudra-service-bot.git
+cd rudra-service-bot
 
 # Seed sample KB docs & start Rudra server + Web UI
 mkdir -p kb_data
@@ -96,6 +98,34 @@ docker run -p 8080:8080 rudra-service-bot
 ```bash
 python3 -m unittest discover -s tests -v
 ```
+
+### 4. Optional Production Environment Variables
+
+```bash
+# Lock down demo auto-login & inject custom tokens in production
+export RUDRA_REQUIRE_TOKENS=true
+export RUDRA_ADMIN_TOKEN="your-strong-admin-secret"
+export RUDRA_OPS_TOKEN="your-strong-ops-secret"
+
+# Optional grounded LLM synthesis (falls back to deterministic RAG when unset)
+export RUDRA_LLM_API_KEY="sk-..."
+export RUDRA_LLM_ENDPOINT="https://api.openai.com/v1/chat/completions"
+export RUDRA_LLM_MODEL="gpt-4o-mini"
+```
+
+---
+
+## Internship Tasks Verification Matrix
+
+| Module / Task | Implemented Capabilities | Test Suite |
+|---|---|---|
+| **1. KB Update & Monitoring Pipeline** | Incremental SHA-256 ingestion, exact & near-duplicate detection, quarantine, immutable snapshots, quality gate, configurable schedule, 15/30/60m retries, maintenance window, 5m auto-rollback, RBAC, injection/PII guardrails, Prometheus metrics & audit log | [test_kb_pipeline.py](tests/test_kb_pipeline.py) |
+| **2. Multimodal Intake & OCR** | Messages, screenshots, invoices, PDFs & product images; OCR entity comparison (`ORD`, dates, amounts, SKUs, error codes); blur & mismatch clarification; safe magic-byte/PDF/hidden-injection rejection; >30s background queue; retention purge | [test_multimodal.py](tests/test_multimodal.py) |
+| **3. Structured Tickets & SLAs** | Unresolved thread conversion, missing mandatory info follow-up, priority matrix (`P1`–`P4`), skill/availability/workload/hours routing, weekend/holiday-aware SLAs, 75% warning & breach escalation, runtime SLA updates, dedup/grouping/splitting, masked handoffs | [test_tickets.py](tests/test_tickets.py) |
+| **4. Metadata-Aware RAG Assistant** | Version, product, region, access level, effective & expiry metadata; pre-retrieval RBAC; current vs historical date queries; latest policy precedence; ambiguity clarification; mandatory citations; claim verification; embedded injection removal | [test_rag.py](tests/test_rag.py) |
+| **5. Multilingual Sentiment & Escalation** | 6 sentiment states (`positive`, `neutral`, `negative`, `frustrated`, `urgent`, `sarcastic`), history trajectory, policy-safe tone adjustment, repeated negative & calm high-risk escalation, after-hours on-call vs next-day queues, >15m unresolved escalation | [test_sentiment_escalation.py](tests/test_sentiment_escalation.py) |
+| **6. Multilingual Chat & Session Lifecycle** | Configurable `en` + 3–5 languages (`es`, `fr`, `de`, `pt`, `hi`), mixed-language & switching, entity preservation, 10+ turn isolation, fuzzy spelling & transliterations, multi-request splitting, corrections, 30m expiry & 24h summary restore | [test_multilingual.py](tests/test_multilingual.py) |
+| **7. SaaS Web UI, SSE & Hardening** | Role-isolated Customer & Ops portals, Light/Dark mode, streaming SSE, MD/CSV/JSON exports, rate limiting, security headers, container OCR | [test_server.py](tests/test_server.py) |
 
 ---
 
