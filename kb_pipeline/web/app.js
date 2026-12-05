@@ -129,7 +129,7 @@ function arrayBufferToBase64(buf) {
 }
 
 function prettyDocLabel(rawDoc) {
-  const clean = String(rawDoc || "").split("(")[0].trim().split("/").pop();
+  const clean = String(rawDoc || "").split("(")[0].trim().split("#")[0].split("/").pop();
   const known = {
     "refunds.md": "Refund Policy",
     "warranty.md": "Hardware Warranty",
@@ -137,6 +137,7 @@ function prettyDocLabel(rawDoc) {
     "troubleshooting_err502.md": "ERR_502 Troubleshooting Guide",
     "shipping_eu.md": "EU Shipping Policy",
     "shipping_us.md": "US Shipping Policy",
+    "training_faq_dataset.csv": "Nullclass Training FAQ",
     "kb_sample_addon_policy.md": "Express Replacement Policy",
   };
   if (known[clean]) return known[clean];
@@ -611,19 +612,19 @@ function renderSkeleton(rows = 4) {
 /* ---------- 0. ASK RUDRA (CHATGPT / GEMINI STYLE) ---------- */
 const STARTER_PROMPTS = [
   {
-    title: "Check a refund policy",
-    prompt: "What is the refund window for SKU-PRO-900?",
+    title: "Bootcamp & Internship FAQ",
+    prompt: "Do you provide any virtual internship?",
   },
   {
-    title: "Ask in another language",
+    title: "Power BI on Mac Setup",
+    prompt: "How can I use PowerBI on my Mac system?",
+  },
+  {
+    title: "Ask in Another Language",
     prompt: "Hola, necesito ayuda con un reembolso para mi pedido ORD-100",
   },
   {
-    title: "Report a broken item",
-    prompt: "My order ORD-500 arrived broken — what should I do?",
-  },
-  {
-    title: "Escalate a billing issue",
+    title: "Escalate a Billing Issue",
     prompt: "I think my card was charged twice for order ORD-200.",
   },
 ];

@@ -30,7 +30,7 @@ from .models import (
     VersionError,
 )
 from .pipeline import KnowledgeBasePipeline
-from .rag import parse_document_with_frontmatter
+from .rag import parse_document_with_frontmatter, parse_faq_csv
 from .security import AuthContext, Permission, ROLE_PERMISSIONS, Role
 from .tickets import BusinessHoursConfig, ConversationTurn, SLAPolicy, SupportAgent
 
@@ -156,6 +156,12 @@ class RudraBackendApp:
             return
         self.pipeline.rag.clear_documents()
         for doc_id, rec in docs.items():
+            if doc_id.lower().endswith(".csv"):
+                disk_path = self.pipeline.config.source_dir / doc_id
+                if disk_path.is_file():
+                    for faq_doc in parse_faq_csv(doc_id, disk_path.read_text(encoding="utf-8", errors="ignore")):
+                        self.pipeline.rag.add_document(faq_doc)
+                    continue
             self.pipeline.rag.add_document(
                 parse_document_with_frontmatter(doc_id, rec.content)
             )

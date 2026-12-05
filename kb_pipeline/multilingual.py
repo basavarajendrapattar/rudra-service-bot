@@ -28,6 +28,10 @@ _LANGUAGE_STOP_AND_CUES: dict[str, set[str]] = {
         "when", "how", "please", "thank", "thanks", "want", "need", "help",
         "cancel", "status", "shipping", "warranty", "broken", "error", "meant",
         "actually", "hello", "hi", "can", "you", "check", "for", "with",
+        "do", "we", "have", "an", "a", "should", "learn", "or", "which",
+        "use", "on", "in", "not", "does", "will", "this", "that", "from",
+        "any", "get", "there", "am", "course", "bootcamp", "internship",
+        "emi", "powerbi", "power", "tableau", "excel", "sql", "mac", "laptop",
     },
     "es": {
         "hola", "mi", "pedido", "orden", "reembolso", "devolucion", "devolución",
@@ -136,6 +140,12 @@ _INTENT_KEYWORDS: dict[str, set[str]] = {
     "technical_support": {"broken", "error", "issue", "problem", "crash", "fix", "troubleshoot", "not", "working", "help"},
     "warranty": {"warranty", "repair", "replace", "replacement", "defect"},
     "invoice_billing": {"invoice", "bill", "billing", "charged", "payment", "receipt", "amount"},
+    "course_faq": {
+        "course", "bootcamp", "internship", "emi", "powerbi", "power", "tableau",
+        "excel", "sql", "pivot", "vlookup", "xlookup", "discord", "mac", "laptop",
+        "lifetime", "duration", "microsoft", "nullclass", "data", "analyst",
+        "analytics", "learn", "virtual", "job", "assistance", "prerequisite",
+    },
 }
 
 _ANAPHORA_TOKENS = frozenset(

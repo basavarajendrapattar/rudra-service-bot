@@ -59,6 +59,7 @@ from .rag import (
     RAGDocumentMetadata,
     RAGKnowledgeAssistant,
     parse_document_with_frontmatter,
+    parse_faq_csv,
     sanitize_document_content,
     verify_claims_against_chunks,
 )
@@ -203,6 +204,7 @@ __all__ = [
     "extract_entities",
     "extract_pdf_text",
     "parse_document_with_frontmatter",
+    "parse_faq_csv",
     "sanitize_document_content",
     "serve_forever",
     "validate_attachment_bytes",

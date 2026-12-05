@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import csv
+import io
 import json
 import re
 from dataclasses import dataclass, field
@@ -201,6 +203,55 @@ def parse_document_with_frontmatter(doc_id: str, raw_text: str) -> RAGDocument:
     return RAGDocument(doc_id=doc_id, title=title, content=body.strip(), metadata=meta)
 
 
+def parse_faq_csv(doc_id_prefix: str, raw_csv: str) -> list[RAGDocument]:
+    """Parse a CSV FAQ dataset (e.g. `prompt,response`) into structured RAG FAQ documents."""
+    docs: list[RAGDocument] = []
+    reader = csv.reader(io.StringIO(raw_csv))
+    rows = [r for r in reader if any(c.strip() for c in r)]
+    if not rows:
+        return docs
+
+    header = [c.strip().lower() for c in rows[0]]
+    start_idx = 0
+    q_col, a_col = 0, 1
+    if len(header) >= 2 and any(k in header for k in ("prompt", "question", "query")):
+        start_idx = 1
+        for k in ("prompt", "question", "query"):
+            if k in header:
+                q_col = header.index(k)
+                break
+        for k in ("response", "answer", "reply"):
+            if k in header:
+                a_col = header.index(k)
+                break
+
+    for idx, row in enumerate(rows[start_idx:], start=1):
+        if len(row) <= max(q_col, a_col):
+            continue
+        q_txt = " ".join(row[q_col].split())
+        a_txt = row[a_col].strip()
+        if not q_txt or not a_txt:
+            continue
+        row_id = f"{doc_id_prefix}#row-{idx}"
+        docs.append(
+            RAGDocument(
+                doc_id=row_id,
+                title=q_txt[:100],
+                content=f"Question: {q_txt}\nAnswer: {a_txt}",
+                metadata=RAGDocumentMetadata(
+                    doc_type=RAGDocType.FAQ,
+                    doc_version="1.0",
+                    product="Nullclass Course & Bootcamp",
+                    region="GLOBAL",
+                    access_level=AccessLevel.PUBLIC,
+                    effective_date="2026-01-01",
+                    policy_topic=row_id,
+                ),
+            )
+        )
+    return docs
+
+
 def extract_query_target_date(
     query: str,
     today: date,
@@ -341,15 +392,20 @@ class RAGKnowledgeAssistant:
         self._docs[doc.doc_id] = doc
 
     def remove_document(self, doc_id: str) -> bool:
-        """Remove a RAG document by ID if present."""
-        return self._docs.pop(doc_id, None) is not None
+        """Remove a RAG document (or CSV FAQ row entries) by ID if present."""
+        removed = self._docs.pop(doc_id, None) is not None
+        prefix = f"{doc_id}#row-"
+        for k in [k for k in self._docs if k.startswith(prefix)]:
+            self._docs.pop(k, None)
+            removed = True
+        return removed
 
     def clear_documents(self) -> None:
         """Remove all indexed RAG documents."""
         self._docs.clear()
 
     def load_directory(self, directory: Path) -> int:
-        """Load `.md`, `.txt`, and `.json` RAG documents with metadata from a directory."""
+        """Load `.md`, `.txt`, `.json`, and `.csv` FAQ/RAG documents with metadata from a directory."""
         count = 0
         if not directory.exists():
             return 0
@@ -369,6 +425,10 @@ class RAGKnowledgeAssistant:
                 )
                 self.add_document(doc)
                 count += 1
+            elif ext == ".csv":
+                for faq_doc in parse_faq_csv(rel, p.read_text(encoding="utf-8", errors="ignore")):
+                    self.add_document(faq_doc)
+                    count += 1
             elif ext in (".md", ".txt"):
                 doc = parse_document_with_frontmatter(rel, p.read_text(encoding="utf-8"))
                 self.add_document(doc)
@@ -554,7 +614,8 @@ class RAGKnowledgeAssistant:
         doc_map = {doc.doc_id: (doc, text) for doc, text, _ in eligible_docs}
         chunks: list[DocumentChunk] = []
         for doc, sanitized_text, _ in eligible_docs:
-            chunks.extend(chunk_text(doc.doc_id, sanitized_text, chunk_size=500, overlap=50))
+            c_size = 1800 if doc.metadata.doc_type == RAGDocType.FAQ else 500
+            chunks.extend(chunk_text(doc.doc_id, sanitized_text, chunk_size=c_size, overlap=50))
 
         # Remove already-filtered metadata tokens (product, region, date) from BM25 query
         # so they don't dilute topic coverage or pull unrelated docs for the same product.

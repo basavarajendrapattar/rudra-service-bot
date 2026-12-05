@@ -319,7 +319,7 @@ class SensitiveDataMasker:
     _PHONE_RE = re.compile(
         r"(?<!\w)(?:\+?1[-.\s]?)?(?:\(\d{3}\)|\d{3})[-.\s]\d{3}[-.\s]\d{4}(?!\w)"
     )
-    _CARD_CANDIDATE_RE = re.compile(r"(?<!\d)(?:\d[ -]?){13,19}(?!\d)")
+    _CARD_CANDIDATE_RE = re.compile(r"(?<![/\d])(?:\d[ -]?){13,19}(?![/\d])")
     _AWS_KEY_RE = re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b")
     _PRIVATE_KEY_RE = re.compile(
         r"-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----.*?-----END (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----",

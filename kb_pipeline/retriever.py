@@ -219,6 +219,18 @@ def synthesize_grounded_answer(
     """Build an extractive grounded answer solely from the retrieved KB chunks."""
     if not hits:
         return ""
+
+    # Clean handling for single-Q&A FAQ chunks ("Question: ... Answer: ...")
+    top_text = hits[0].chunk.text.strip()
+    faq_match = re.match(r"^Question:\s*(.*?)\s+Answer:\s*(.+)$", top_text, flags=re.DOTALL)
+    if faq_match:
+        q_clean = faq_match.group(1).strip()
+        a_clean = faq_match.group(2).strip()
+        a_clean = re.sub(r"^(?:Hi|Hello|Hey)[,!\s]+", "", a_clean, flags=re.IGNORECASE).strip()
+        if len(a_clean) <= 12 and q_clean:
+            return f"{a_clean} — {q_clean}"
+        return a_clean
+
     q_terms = set(content_tokens(query))
     scored_sentences: list[tuple[float, int, str]] = []
     seen: set[str] = set()

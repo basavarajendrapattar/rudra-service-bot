@@ -7,7 +7,16 @@
 
 **Rudra — The Service Bot** is an enterprise-grade, zero-dependency Python customer service AI platform featuring a real-time Server-Sent Events (SSE) web UI (with Light & Dark mode), role-based portals, automated knowledge-base lifecycle management, multimodal OCR/PDF intake, SLA-aware support ticketing, metadata-governed RAG, multilingual sentiment & escalation handling, optional LLM synthesis guardrails, and production security hardening.
 
-> **Internship Project Lineage:** Built as an end-to-end extension of the core training customer-service knowledge pipeline into a complete multi-module platform covering automated KB monitoring/versioning, multimodal invoice/image verification, business-hours SLA ticketing, temporal & RBAC RAG, multilingual NLU/sentiment, and a role-isolated SaaS web application.
+> **Training Project Continuity & Evolution:** Rudra builds directly on the original Nullclass e-learning FAQ chatbot training project (`customer_service_chatbot_LLM` using [dataset.csv](samples/training_dataset/dataset.csv) and indexed in [training_faq_dataset.csv](samples/knowledge_base/training_faq_dataset.csv)). It upgrades the single-page Streamlit + Google PaLM + static FAISS prototype into a zero-dependency enterprise platform with automated KB versioning/monitoring, multimodal OCR/PDF intake, business-hours SLA ticketing, temporal & RBAC RAG, multilingual sentiment/sessions, and a role-isolated SaaS web application.
+
+| Capability | Original Training Prototype (`customer_service_chatbot_LLM`) | Upgraded Rudra Platform |
+|---|---|---|
+| **Dataset** | `dataset.csv` (75 Nullclass course/BI/SQL Q&A pairs) | Same `dataset.csv` preserved & auto-indexed alongside policy/troubleshooting docs |
+| **KB Management** | Manual Streamlit rebuild button, no versioning | Incremental SHA-256 updates, dedup, quarantine, quality gates, retries & 5m auto-rollback |
+| **Modalities** | Text only | Messages, PDFs, invoices, screenshots & product photos with OCR, blur & conflict checks |
+| **Support Ops** | None | Ticket conversion, P1–P4 priority, weekend/holiday SLA tracking & masked handoffs |
+| **RAG & Security** | Unfiltered FAISS similarity | Pre-retrieval RBAC, temporal date resolution, citations, injection block & PII masking |
+| **Languages & Tone** | English only, no escalation | 4+ languages, mixed-language & typo handling, sarcasm/high-risk escalation & 30m/24h sessions |
 
 ---
 
