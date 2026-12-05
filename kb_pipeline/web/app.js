@@ -128,6 +128,67 @@ function arrayBufferToBase64(buf) {
   return btoa(bin);
 }
 
+function prettyDocLabel(rawDoc) {
+  const clean = String(rawDoc || "").split("(")[0].trim().split("/").pop();
+  const known = {
+    "refunds.md": "Refund Policy",
+    "warranty.md": "Hardware Warranty",
+    "billing_and_security.md": "Billing & Security Policy",
+    "troubleshooting_err502.md": "ERR_502 Troubleshooting Guide",
+    "shipping_eu.md": "EU Shipping Policy",
+    "shipping_us.md": "US Shipping Policy",
+    "kb_sample_addon_policy.md": "Express Replacement Policy",
+  };
+  if (known[clean]) return known[clean];
+  return clean
+    .replace(/\.(md|txt|json)$/i, "")
+    .replace(/[_-]+/g, " ")
+    .replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+function formatPrettyReplyHtml(rawText) {
+  let text = String(rawText || "").trim();
+  const sources = [];
+
+  // Pull [Source: ...] metadata out of customer prose into clean policy badges
+  text = text.replace(/\[Source:\s*([^\]]+)\]/gi, (_, inner) => {
+    inner.split(";").forEach((part) => {
+      const lbl = prettyDocLabel(part);
+      if (lbl && !sources.includes(lbl)) sources.push(lbl);
+    });
+    return "";
+  });
+
+  // Strip raw YAML frontmatter if an unparsed excerpt appears
+  text = text.replace(/---\s*title:\s*[^\n]*(?:\n[a-z_]+:[^\n]*)*/gi, "").trim();
+  // Soften technical confidence tag in fallback replies
+  text = text.replace(/\s*\(confidence=[0-9.]+\)/gi, "");
+  text = text.replace(/Closest reference:\s*/gi, "Here is the closest helpful guide I found: ");
+
+  const blocks = text
+    .split(/\n{2,}/)
+    .map((b) => b.trim())
+    .filter(Boolean);
+
+  const renderedBlocks = blocks
+    .map((block) => {
+      const low = block.toLowerCase();
+      if (low.includes("escalated") && (low.startsWith("i have also escalated") || low.startsWith("i've escalated") || low.startsWith("escalating to"))) {
+        return `<div class="ask-callout">${esc(block)}</div>`;
+      }
+      return `<p class="ask-para">${esc(block)}</p>`;
+    })
+    .join("");
+
+  const sourcesHtml = sources.length
+    ? `<div class="ask-sources-row"><span class="muted-xs">Verified from:</span>${sources
+        .map((s) => `<span class="ask-source-chip">${esc(s)}</span>`)
+        .join("")}</div>`
+    : "";
+
+  return `${renderedBlocks || `<p class="ask-para">${esc(rawText)}</p>`}${sourcesHtml}`;
+}
+
 function esc(val) {
   return String(val ?? "")
     .replaceAll("&", "&amp;")
@@ -600,7 +661,7 @@ function renderAskThreadHtml(conv) {
         <div class="ask-turn ${esc(sender)}">
           <div class="ask-avatar ${esc(sender)}">${sender === "agent" ? "AG" : "R"}</div>
           <div class="ask-content">
-            <div class="ask-bubble-ai">${esc(t.text)}</div>
+            <div class="ask-bubble-ai">${formatPrettyReplyHtml(t.text)}</div>
             ${
               showInsights
                 ? `
@@ -623,7 +684,7 @@ function renderAskThreadHtml(conv) {
                     </div>
                   </details>`
                     : (conv.cited_doc_ids || []).length
-                      ? `<span class="muted-xs">Sources: ${esc(conv.cited_doc_ids.join(", "))}</span>`
+                      ? `<span class="muted-xs">Policy: ${esc(conv.cited_doc_ids.map(prettyDocLabel).join(", "))}</span>`
                       : ""
                 }
                 <span class="muted-xs" style="margin-left:auto">Helpful?</span>
@@ -648,7 +709,7 @@ function renderAskThreadHtml(conv) {
       <div class="ask-turn bot">
         <div class="ask-avatar bot">R</div>
         <div class="ask-content">
-          <div class="ask-bubble-ai">${esc(state.streamingByConv[state.askConvId].text)}</div>
+          <div class="ask-bubble-ai">${formatPrettyReplyHtml(state.streamingByConv[state.askConvId].text)}</div>
         </div>
       </div>
     `;

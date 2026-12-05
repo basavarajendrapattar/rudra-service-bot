@@ -482,18 +482,18 @@ class MultilingualChatEngine:
         return tmpl.format(**kwargs)
 
     def _build_session_summary(self, sess: SessionSnapshot) -> str:
-        parts = [f"language={sess.active_language}"]
+        parts = [f"Language: {sess.active_language.upper()}"]
         if sess.customer_name:
-            parts.append(f"name={sess.customer_name}")
+            parts.append(f"Customer: {sess.customer_name}")
         if sess.order_ids:
-            parts.append(f"orders={sess.order_ids}")
+            parts.append(f"Orders: {', '.join(sess.order_ids)}")
         if sess.product_codes:
-            parts.append(f"products={sess.product_codes}")
+            parts.append(f"Products: {', '.join(sess.product_codes)}")
         if sess.dates:
-            parts.append(f"dates={sess.dates}")
+            parts.append(f"Dates: {', '.join(sess.dates)}")
         if sess.last_intent:
-            parts.append(f"last_intent={sess.last_intent}")
-        raw_summary = "; ".join(parts)
+            parts.append(f"Topic: {sess.last_intent.replace('_', ' ')}")
+        raw_summary = " · ".join(parts)
         return self.masker.mask(raw_summary).masked_text
 
     def sweep_sessions(self) -> dict[str, list[str]]:
@@ -884,34 +884,50 @@ class MultilingualChatEngine:
                     self._template(resp_lang, "restored", summary=restored_summary)
                 )
             if corrected_fields:
+                readable_changes = ", ".join(
+                    f"{k.replace('_', ' ')}: {v['old']} → {v['new']}"
+                    if isinstance(v, dict) and "old" in v and "new" in v
+                    else f"{k.replace('_', ' ')}: {v}"
+                    for k, v in corrected_fields.items()
+                )
                 answer_parts.append(
                     self._template(
-                        resp_lang, "corrected", changes=json.dumps(corrected_fields)
+                        resp_lang, "corrected", changes=readable_changes
                     )
                 )
 
+            _ENTITY_LABELS = {
+                "en": ("Name", "Order", "Product", "Date"),
+                "es": ("Nombre", "Pedido", "Producto", "Fecha"),
+                "fr": ("Nom", "Commande", "Produit", "Date"),
+                "de": ("Name", "Bestellung", "Produkt", "Datum"),
+                "pt": ("Nome", "Pedido", "Produto", "Data"),
+                "hi": ("Naam", "Order", "Product", "Date"),
+            }
+            lbl_name, lbl_ord, lbl_prod, lbl_date = _ENTITY_LABELS.get(
+                resp_lang, _ENTITY_LABELS["en"]
+            )
             preserved_bits = []
             if sess.customer_name:
-                preserved_bits.append(f"name={sess.customer_name}")
+                preserved_bits.append(f"{lbl_name}: {sess.customer_name}")
             if sess.order_ids:
-                preserved_bits.append(f"order_ids={sess.order_ids}")
+                preserved_bits.append(f"{lbl_ord}: {', '.join(sess.order_ids)}")
             if sess.product_codes:
-                preserved_bits.append(f"products={sess.product_codes}")
+                preserved_bits.append(f"{lbl_prod}: {', '.join(sess.product_codes)}")
             if sess.dates:
-                preserved_bits.append(f"dates={sess.dates}")
+                preserved_bits.append(f"{lbl_date}: {', '.join(sess.dates)}")
             if preserved_bits:
                 answer_parts.append(
                     self._template(
-                        resp_lang, "ack_entity", entities=", ".join(preserved_bits)
+                        resp_lang, "ack_entity", entities=" · ".join(preserved_bits)
                     )
                 )
 
-            for idx, sr in enumerate(sub_analyses, start=1):
+            for sr in sub_analyses:
                 if sr.kb_answer:
-                    prefix = f"[{idx}: {sr.intent}] " if len(sub_analyses) > 1 else ""
-                    answer_parts.append(f"{prefix}{sr.kb_answer}")
+                    answer_parts.append(sr.kb_answer)
 
-            final_answer = self.masker.mask(" ".join(answer_parts).strip()).masked_text
+            final_answer = self.masker.mask("\n\n".join(answer_parts).strip()).masked_text
             self._append_turn_and_save(
                 sess, sessions, summaries, message, final_answer, now_iso
             )

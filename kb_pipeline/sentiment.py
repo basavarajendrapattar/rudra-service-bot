@@ -570,11 +570,11 @@ class SentimentEscalationEngine:
 
             if escalation is not None and "escalat" not in adjusted.lower():
                 esc_note = (
-                    "[Priority Escalation: Routed to our on-call specialist team for immediate review.]"
+                    "I have also escalated this to our on-call specialist team so it is reviewed right away."
                     if queue_type == "on_call_queue"
-                    else "[Priority Escalation: This issue has been escalated to a human specialist for immediate review.]"
+                    else "I have also escalated this to a human support specialist so our team can assist you directly."
                 )
-                adjusted = f"{adjusted} {esc_note}".strip()
+                adjusted = f"{adjusted}\n\n{esc_note}".strip()
                 if conv.turns and conv.turns[-1].get("sender") == "bot":
                     conv.turns[-1]["text"] = self.masker.mask(adjusted).masked_text
 

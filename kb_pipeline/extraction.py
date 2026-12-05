@@ -207,8 +207,8 @@ def compare_evidence(
                     message_values=message_entities.order_ids,
                     attachment_values=attachment_entities.order_ids,
                     description=(
-                        f"Order ID mismatch: message states {message_entities.order_ids}, "
-                        f"but document shows {attachment_entities.order_ids}."
+                        f"Order ID mismatch: you mentioned {', '.join(message_entities.order_ids)}, "
+                        f"but the uploaded document shows {', '.join(attachment_entities.order_ids)}."
                     ),
                 )
             )
@@ -222,8 +222,8 @@ def compare_evidence(
                     message_values=message_entities.dates,
                     attachment_values=attachment_entities.dates,
                     description=(
-                        f"Date mismatch: message states {message_entities.dates}, "
-                        f"but document shows {attachment_entities.dates}."
+                        f"Date mismatch: you mentioned {', '.join(message_entities.dates)}, "
+                        f"but the uploaded document shows {', '.join(attachment_entities.dates)}."
                     ),
                 )
             )
@@ -257,15 +257,16 @@ def compare_evidence(
             )
 
         if not matched:
+            msg_amts = ", ".join(a["raw"] for a in message_entities.amounts)
+            att_amts = ", ".join(a["raw"] for a in attachment_entities.amounts)
             conflicts.append(
                 EvidenceConflict(
                     field="amount",
                     message_values=[f"{a['currency']} {a['value']:.2f}" for a in message_entities.amounts],
                     attachment_values=[f"{a['currency']} {a['value']:.2f}" for a in attachment_entities.amounts],
                     description=(
-                        f"Amount mismatch: message mentions "
-                        f"{[a['raw'] for a in message_entities.amounts]}, "
-                        f"but document shows {[a['raw'] for a in attachment_entities.amounts]}."
+                        f"Amount mismatch: you mentioned {msg_amts}, "
+                        f"but the uploaded document shows {att_amts}."
                     ),
                 )
             )
@@ -281,8 +282,8 @@ def compare_evidence(
                     message_values=message_entities.product_info,
                     attachment_values=attachment_entities.product_info,
                     description=(
-                        f"Product mismatch: message mentions {message_entities.product_info}, "
-                        f"but document shows {attachment_entities.product_info}."
+                        f"Product mismatch: you mentioned {', '.join(message_entities.product_info)}, "
+                        f"but the uploaded document shows {', '.join(attachment_entities.product_info)}."
                     ),
                 )
             )
@@ -296,8 +297,8 @@ def compare_evidence(
                     message_values=message_entities.error_codes,
                     attachment_values=attachment_entities.error_codes,
                     description=(
-                        f"Error code mismatch: message states {message_entities.error_codes}, "
-                        f"but screenshot/document shows {attachment_entities.error_codes}."
+                        f"Error code mismatch: you mentioned {', '.join(message_entities.error_codes)}, "
+                        f"but the screenshot or document shows {', '.join(attachment_entities.error_codes)}."
                     ),
                 )
             )

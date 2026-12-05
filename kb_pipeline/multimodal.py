@@ -27,6 +27,26 @@ from .retention import AttachmentRetentionManager
 from .security import PromptInjectionDetector, SensitiveDataMasker
 
 
+def _humanize_attachment_reason(reason: str) -> str:
+    """Convert internal safety/quality codes into clear customer-friendly text."""
+    r = (reason or "").strip()
+    if r == "unsafe_executable_or_script_signature":
+        return "contains unsafe script or executable content"
+    if r.startswith("unsafe_pdf_active_content"):
+        return "contains active scripts or embedded executable content"
+    if r.startswith("magic_bytes_mismatch"):
+        return "the file contents do not match its file extension"
+    if r.startswith("disallowed_extension"):
+        return "unsupported file format"
+    if r == "file_too_large":
+        return "file exceeds the maximum upload size"
+    if r == "empty_file":
+        return "the file is empty"
+    if r.startswith("contrast_too_low") or r.startswith("image_too_blurry"):
+        return "the image appears too blurry or low contrast"
+    return r.replace("_", " ")
+
+
 class MultimodalAnalyzer:
     """Analyses customer messages alongside images and PDFs with OCR, safety checks, queueing, and retention."""
 
@@ -157,13 +177,14 @@ class MultimodalAnalyzer:
                 escalated=False,
             )
             reasons_txt = "; ".join(
-                f"{r['filename']} ({r['reason']})" for r in rejected_attachments
+                f"{r['filename']} ({_humanize_attachment_reason(r['reason'])})"
+                for r in rejected_attachments
             )
             return MultimodalChatResponse(
                 query=masked_query_res.masked_text,
                 answer=(
                     f"Uploaded file(s) rejected as unsafe: {reasons_txt}. "
-                    f"Please upload a valid image (PNG/JPEG/WEBP/BMP) or safe PDF."
+                    f"Please upload a valid image (PNG, JPEG, WEBP, or BMP) or a safe PDF."
                 ),
                 status="rejected",
                 confidence=0.0,
@@ -432,20 +453,21 @@ class MultimodalAnalyzer:
             parts: list[str] = []
             if rejected_attachments:
                 rej_str = ", ".join(
-                    f"{r['filename']} ({r['reason']})" for r in rejected_attachments
+                    f"{r['filename']} ({_humanize_attachment_reason(r['reason'])})"
+                    for r in rejected_attachments
                 )
                 parts.append(f"Rejected unsafe file(s): {rej_str}.")
 
             for a in analyses:
                 if a.low_quality:
                     reason_detail = (
-                        ", ".join(a.quality.reasons)
+                        ", ".join(dict.fromkeys(_humanize_attachment_reason(r) for r in a.quality.reasons))
                         if a.quality and a.quality.reasons
-                        else f"OCR confidence {a.ocr_confidence:.2f} below {self.config.min_ocr_confidence:.2f}"
+                        else "no readable text could be extracted from the image"
                     )
                     parts.append(
-                        f"File '{a.filename}' has low quality or could not be read reliably "
-                        f"({reason_detail}). Please upload a clearer image or another file."
+                        f"I could not read '{a.filename}' clearly ({reason_detail}). "
+                        f"Please upload a clearer, sharper image or a PDF document."
                     )
 
             for c in all_conflicts:
@@ -499,20 +521,22 @@ class MultimodalAnalyzer:
         for a in analyses:
             found_bits: list[str] = []
             if a.entities.order_ids:
-                found_bits.append(f"order_ids={a.entities.order_ids}")
+                found_bits.append(f"Order {', '.join(a.entities.order_ids)}")
             if a.entities.dates:
-                found_bits.append(f"dates={a.entities.dates}")
+                found_bits.append(f"Date {', '.join(a.entities.dates)}")
             if a.entities.amounts:
-                found_bits.append(
-                    f"amounts={[x['raw'] for x in a.entities.amounts]}"
+                amt_txt = ", ".join(
+                    x["raw"] if ":" in x["raw"] else f"Amount {x['raw']}"
+                    for x in a.entities.amounts
                 )
+                found_bits.append(amt_txt)
             if a.entities.product_info:
-                found_bits.append(f"product_info={a.entities.product_info}")
+                found_bits.append(f"Product {', '.join(a.entities.product_info)}")
             if a.entities.error_codes:
-                found_bits.append(f"error_codes={a.entities.error_codes}")
+                found_bits.append(f"Error {', '.join(a.entities.error_codes)}")
             if found_bits:
                 summary_segments.append(
-                    f"Verified from {a.filename}: {', '.join(found_bits)}."
+                    f"Details found in {a.filename}: {' · '.join(found_bits)}."
                 )
 
         final_answer_raw = (
