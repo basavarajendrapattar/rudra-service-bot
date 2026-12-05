@@ -189,6 +189,38 @@ function formatPrettyReplyHtml(rawText) {
   return `${renderedBlocks || `<p class="ask-para">${esc(rawText)}</p>`}${sourcesHtml}`;
 }
 
+function getActiveTheme() {
+  const cur = document.documentElement.dataset.theme;
+  if (cur === "dark" || cur === "light") return cur;
+  try {
+    const saved = localStorage.getItem("rudra_theme");
+    if (saved === "dark" || saved === "light") return saved;
+  } catch {}
+  return window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+}
+
+function applyTheme(theme) {
+  const next = theme === "dark" ? "dark" : "light";
+  document.documentElement.dataset.theme = next;
+  try {
+    localStorage.setItem("rudra_theme", next);
+  } catch {}
+  const moon = document.getElementById("theme-icon-moon");
+  const sun = document.getElementById("theme-icon-sun");
+  const lbl = document.getElementById("theme-label");
+  const btn = document.getElementById("theme-toggle-btn");
+  if (moon && sun) {
+    moon.classList.toggle("hidden", next === "dark");
+    sun.classList.toggle("hidden", next === "light");
+  }
+  if (lbl) lbl.textContent = next === "dark" ? "Light" : "Dark";
+  if (btn) btn.title = next === "dark" ? "Switch to light mode" : "Switch to dark mode";
+}
+
+function toggleTheme() {
+  applyTheme(getActiveTheme() === "dark" ? "light" : "dark");
+}
+
 function esc(val) {
   return String(val ?? "")
     .replaceAll("&", "&amp;")
@@ -2239,6 +2271,8 @@ async function init() {
     document.getElementById("sidebar").classList.remove("open");
   });
 
+  applyTheme(getActiveTheme());
+  document.getElementById("theme-toggle-btn")?.addEventListener("click", toggleTheme);
   document.getElementById("refresh-btn").addEventListener("click", () => setView(state.view));
   document.getElementById("sidebar-new-chat-btn").addEventListener("click", () => {
     state.askConvId = null;

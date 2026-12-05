@@ -77,6 +77,11 @@ class RudraServerTests(unittest.TestCase):
                     self.assertIn("Rudra", body)
                     self.assertIn("Ask Rudra", body)
                     self.assertIn("New Chat", body)
+                    self.assertIn("theme-toggle-btn", body)
+                elif path == "/styles.css":
+                    self.assertIn('[data-theme="dark"]', body)
+                elif path == "/app.js":
+                    self.assertIn("toggleTheme", body)
 
         # Strict mode (require_tokens=True): demo quick-start disabled
         code_mode, mode_data = self._req("GET", "/api/auth/mode")

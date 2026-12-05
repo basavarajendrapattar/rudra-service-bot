@@ -1,4 +1,5 @@
 :root {
+  color-scheme: light;
   /* Refined Neutral & Enterprise Palette (Linear / Stripe / Vercel / Intercom inspired) */
   --bg-canvas: #f7f8fa;
   --bg-surface: #ffffff;
@@ -22,6 +23,15 @@
   --accent-hover: #4338ca;
   --accent-soft: #eef2ff;
   --accent-text: #3730a3;
+  --accent-border: #c7d2fe;
+
+  --selected-bg: #f5f7ff;
+  --bot-bubble-bg: #f8f9ff;
+  --bot-bubble-border: #d8deff;
+  --agent-bubble-bg: #101828;
+  --agent-bubble-text: #f8fafc;
+  --skeleton-edge: #eef0f3;
+  --skeleton-mid: #f7f8fa;
 
   --success: #067647;
   --success-bg: #ecfdf3;
@@ -49,6 +59,61 @@
 
   --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg-canvas: #0b0f17;
+  --bg-surface: #111827;
+  --bg-subtle: #1a2333;
+  --bg-hover: #1e293b;
+
+  --sidebar-bg: #070a10;
+  --sidebar-surface: #0f1623;
+  --sidebar-border: rgba(255, 255, 255, 0.08);
+  --sidebar-text: #94a3b8;
+  --sidebar-text-active: #f8fafc;
+
+  --text-primary: #f1f5f9;
+  --text-secondary: #cbd5e1;
+  --text-muted: #94a3b8;
+
+  --border-hairline: #1e293b;
+  --border-strong: #334155;
+
+  --accent: #6366f1;
+  --accent-hover: #818cf8;
+  --accent-soft: rgba(99, 102, 241, 0.18);
+  --accent-text: #a5b4fc;
+  --accent-border: rgba(99, 102, 241, 0.38);
+
+  --selected-bg: rgba(99, 102, 241, 0.14);
+  --bot-bubble-bg: #172033;
+  --bot-bubble-border: #2a3954;
+  --agent-bubble-bg: #4f46e5;
+  --agent-bubble-text: #ffffff;
+  --skeleton-edge: #161f2e;
+  --skeleton-mid: #1f2b3f;
+
+  --success: #4ade80;
+  --success-bg: rgba(34, 197, 94, 0.14);
+  --success-border: rgba(34, 197, 94, 0.32);
+
+  --warning: #fbbf24;
+  --warning-bg: rgba(245, 158, 11, 0.14);
+  --warning-border: rgba(245, 158, 11, 0.34);
+
+  --danger: #f87171;
+  --danger-bg: rgba(239, 68, 68, 0.16);
+  --danger-border: rgba(239, 68, 68, 0.34);
+
+  --info: #60a5fa;
+  --info-bg: rgba(59, 130, 246, 0.15);
+  --info-border: rgba(59, 130, 246, 0.34);
+
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.25);
+  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.35), 0 1px 2px rgba(0, 0, 0, 0.22);
+  --shadow-lg: 0 16px 38px -4px rgba(0, 0, 0, 0.55), 0 4px 12px -2px rgba(0, 0, 0, 0.35);
 }
 
 *,
@@ -391,8 +456,8 @@ body {
   border-radius: 999px;
   font-size: 11.5px;
   font-weight: 500;
-  background: var(--bg-subtle, #f3f4f6);
-  border: 1px solid var(--border, #e5e7eb);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-hairline);
   color: var(--text-secondary);
 }
 
@@ -814,7 +879,7 @@ body {
 .pill-accent {
   background: var(--accent-soft);
   color: var(--accent-text);
-  border-color: #c7d2fe;
+  border-color: var(--accent-border);
 }
 
 /* Cards & Grids */
@@ -1055,7 +1120,7 @@ textarea:focus {
 }
 
 .conv-row.selected {
-  background: #f5f7ff;
+  background: var(--selected-bg);
   box-shadow: inset 3px 0 0 var(--accent);
 }
 
@@ -1204,15 +1269,15 @@ textarea:focus {
 }
 
 .msg-wrap.bot .msg-bubble {
-  background: #f8f9ff;
-  border-color: #d8deff;
+  background: var(--bot-bubble-bg);
+  border-color: var(--bot-bubble-border);
   color: var(--text-primary);
 }
 
 .msg-wrap.agent .msg-bubble {
-  background: #101828;
-  border-color: #101828;
-  color: #f8fafc;
+  background: var(--agent-bubble-bg);
+  border-color: var(--agent-bubble-bg);
+  color: var(--agent-bubble-text);
 }
 
 .typing-indicator {
@@ -1220,8 +1285,8 @@ textarea:focus {
   align-items: center;
   gap: 6px;
   padding: 8px 12px;
-  background: #f8f9ff;
-  border: 1px solid #d8deff;
+  background: var(--bot-bubble-bg);
+  border: 1px solid var(--bot-bubble-border);
   border-radius: var(--radius-md);
   font-size: 12px;
   color: var(--accent-text);
@@ -1368,7 +1433,7 @@ textarea:focus {
 
 /* Skeletons & Empty States */
 .skeleton {
-  background: linear-gradient(90deg, #eef0f3 25%, #f7f8fa 50%, #eef0f3 75%);
+  background: linear-gradient(90deg, var(--skeleton-edge) 25%, var(--skeleton-mid) 50%, var(--skeleton-edge) 75%);
   background-size: 200% 100%;
   animation: shimmer 1.2s infinite;
   border-radius: var(--radius-sm);
