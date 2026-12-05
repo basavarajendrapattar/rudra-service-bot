@@ -136,7 +136,7 @@ function prettyDocLabel(rawDoc) {
     "billing_and_security.md": "Billing, EMI & Security Policy",
     "internship_and_certificate_policy.md": "Internship & Certification Policy",
     "portal_and_lab_guide.md": "Portal & Lab Setup Guide",
-    "kb_sample_mentorship_addon.md": "Live Mentor Support Policy",
+    "kb_nullclass_mentor_schedule.md": "Daily Live Mentor Sessions Policy",
   };
   if (known[clean]) return known[clean];
   return clean
