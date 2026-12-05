@@ -18,6 +18,13 @@ _STOPWORDS = frozenset(
         "for", "from", "how", "i", "in", "is", "it", "of", "on", "or", "that",
         "the", "this", "to", "was", "what", "when", "where", "which", "who",
         "why", "will", "with", "you", "your",
+        # Multilingual greeting/pronoun/preposition filler words so translated core terms stay prominent
+        "hola", "necesito", "ayuda", "quiero", "para", "con", "mi", "mis",
+        "un", "una", "el", "la", "los", "las", "de", "del", "por", "favor", "gracias",
+        "bonjour", "salut", "je", "tu", "mon", "ma", "mes", "pour", "avec", "merci",
+        "pouvez", "vous", "hallo", "guten", "ich", "mein", "meine", "bitte", "danke",
+        "für", "fuer", "mit", "und", "ola", "olá", "meu", "minha", "obrigado",
+        "obrigada", "namaste", "mera", "meri", "chahiye", "kya", "hai", "kripya",
     }
 )
 

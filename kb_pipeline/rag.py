@@ -337,6 +337,14 @@ class RAGKnowledgeAssistant:
         """Store or update a RAG document with full metadata."""
         self._docs[doc.doc_id] = doc
 
+    def remove_document(self, doc_id: str) -> bool:
+        """Remove a RAG document by ID if present."""
+        return self._docs.pop(doc_id, None) is not None
+
+    def clear_documents(self) -> None:
+        """Remove all indexed RAG documents."""
+        self._docs.clear()
+
     def load_directory(self, directory: Path) -> int:
         """Load `.md`, `.txt`, and `.json` RAG documents with metadata from a directory."""
         count = 0

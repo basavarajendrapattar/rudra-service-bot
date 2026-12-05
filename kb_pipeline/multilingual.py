@@ -806,7 +806,13 @@ class MultilingualChatEngine:
                 if seg_intent == "unknown" and len(raw_segments) > 1:
                     # Skip non-actionable filler segment (e.g., greeting before another request)
                     continue
-                kb_query = " ".join(norm_toks)
+                order_toks = {oid.lower() for oid in seg_ent.order_ids} | {
+                    tok
+                    for oid in seg_ent.order_ids
+                    for tok in re.findall(r"[a-z0-9]+", oid.lower())
+                }
+                kb_toks = [t for t in norm_toks if t not in order_toks] or norm_toks
+                kb_query = " ".join(kb_toks)
                 if not seg_ent.product_info and sess.product_codes:
                     kb_query = f"{kb_query} {sess.product_codes[-1]}"
                 kb_ans = self._kb_answer_fn(kb_query, use_rag=use_rag)

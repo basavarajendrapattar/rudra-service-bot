@@ -29,6 +29,7 @@ from .models import (
     VersionError,
 )
 from .pipeline import KnowledgeBasePipeline
+from .rag import parse_document_with_frontmatter
 from .security import AuthContext, Permission, ROLE_PERMISSIONS, Role
 from .tickets import BusinessHoursConfig, ConversationTurn, SLAPolicy, SupportAgent
 
@@ -113,6 +114,21 @@ class RudraBackendApp:
                 self._demo_credentials[uid] = tok
 
         self._ensure_bot_profile()
+
+    def _sync_rag_snapshot(self) -> None:
+        """Synchronize RAGKnowledgeAssistant with the active versioned KB snapshot."""
+        active_id = self.pipeline.versions.get_active_version_id()
+        if not active_id:
+            return
+        try:
+            docs, _, _ = self.pipeline.versions.load_snapshot(active_id)
+        except Exception:
+            return
+        self.pipeline.rag.clear_documents()
+        for doc_id, rec in docs.items():
+            self.pipeline.rag.add_document(
+                parse_document_with_frontmatter(doc_id, rec.content)
+            )
 
     @property
     def _bot_profile_path(self) -> Path:
@@ -497,6 +513,23 @@ class RudraBackendApp:
             },
         )
 
+        # Run multilingual NLU + session lifecycle first so non-English queries,
+        # clarifications, corrections, and 24h restored summaries flow directly into the reply.
+        ml_resp = self.pipeline.chat_multilingual(
+            customer_id=customer_id,
+            message=message,
+            auth=auth,
+            use_rag=use_rag,
+        )
+        precomputed_core: str | None = None
+        if (
+            ml_resp.primary_language != "en"
+            or ml_resp.needs_clarification
+            or ml_resp.restored_summary is not None
+            or bool(ml_resp.corrected_fields)
+        ):
+            precomputed_core = ml_resp.answer
+
         outcome = self.pipeline.chat_with_sentiment(
             conversation_id=conv_id,
             customer_id=customer_id,
@@ -506,13 +539,7 @@ class RudraBackendApp:
             region=body.get("region"),
             product=body.get("product"),
             resolved=bool(body.get("resolved", False)),
-        )
-        # Update multilingual session too so 10+ turn context & 30m/24h summary stay in sync
-        ml_resp = self.pipeline.chat_multilingual(
-            customer_id=customer_id,
-            message=message,
-            auth=auth,
-            use_rag=use_rag,
+            precomputed_policy_core=precomputed_core,
         )
 
         # Stream the AI reply over SSE in real word chunks
@@ -655,6 +682,8 @@ class RudraBackendApp:
                 outcome = self.pipeline.run_update(auth)
             finally:
                 self._processing_docs.discard(safe_rel)
+            if outcome.status == "activated":
+                self._sync_rag_snapshot()
             final_status = (
                 "Indexed"
                 if outcome.status == "activated"
@@ -1132,10 +1161,13 @@ def create_http_server(
                 elif path == "/api/kb/update":
                     app.pipeline._authorize(auth, Permission.STAGE)
                     out = app.pipeline.run_update(auth)
+                    if out.status == "activated":
+                        app._sync_rag_snapshot()
                     app.events.publish("kb_status_changed", {"update_status": out.status})
                     self._send_json(200, asdict(out))
                 elif path == "/api/kb/activate":
                     rec = app.pipeline.activate_version(auth, version_id=body.get("version_id"))
+                    app._sync_rag_snapshot()
                     app.events.publish("kb_status_changed", {"activated": rec.version_id})
                     self._send_json(200, rec.to_dict())
                 elif path == "/api/kb/rollback":
@@ -1144,6 +1176,7 @@ def create_http_server(
                         target_version_id=body.get("target_version_id"),
                         reason=str(body.get("reason", "ui_manual_rollback")),
                     )
+                    app._sync_rag_snapshot()
                     app.events.publish("kb_status_changed", {"rolled_back_to": rec.version_id})
                     self._send_json(200, rec.to_dict())
                 elif path == "/api/tickets/evaluate-slas":
@@ -1273,7 +1306,10 @@ def create_http_server(
                         self._send_json(404, {"error": f"Document not found: {doc_id}"})
                         return
                     target.unlink()
+                    app.pipeline.rag.remove_document(doc_id)
                     out = app.pipeline.run_update(auth)
+                    if out.status == "activated":
+                        app._sync_rag_snapshot()
                     app.events.publish("kb_status_changed", {"deleted": doc_id, "update_status": out.status})
                     self._send_json(200, {"deleted": doc_id, "update_outcome": asdict(out)})
                 else:
@@ -1297,9 +1333,16 @@ def serve_forever(
 ) -> None:
     """Start Rudra — The Service Bot HTTP + SSE server."""
     pipeline = KnowledgeBasePipeline(config=config, eval_cases=eval_cases)
-    if config.source_dir.exists():
-        pipeline.rag.load_directory(config.source_dir)
     app = RudraBackendApp(pipeline=pipeline, bootstrap_demo_users=True)
+    if config.source_dir.exists() and any(config.source_dir.iterdir()):
+        if pipeline.versions.get_active_version_id() is None:
+            try:
+                pipeline.run_update(AuthContext("admin", Role.ADMIN, "rudra-admin"))
+            except (MaintenanceWindowError, PipelineError):
+                pass
+        app._sync_rag_snapshot()
+        if not pipeline.rag.list_documents():
+            pipeline.rag.load_directory(config.source_dir)
     server = create_http_server(app, host=host, port=port)
     print(f"Rudra — The Service Bot running at http://{host}:{port}")
     try:

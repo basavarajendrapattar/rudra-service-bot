@@ -770,6 +770,7 @@ function bindAskEvents() {
     const file = e.target.files?.[0];
     if (!file) return;
     const buf = await file.arrayBuffer();
+    e.target.value = "";
     const lowerName = file.name.toLowerCase();
     let inferredKind = "invoice";
     if (lowerName.endsWith(".pdf")) inferredKind = "pdf";
@@ -1623,9 +1624,11 @@ function renderHistory(data) {
 }
 
 /* ---------- 4. KNOWLEDGE BASE ---------- */
-async function loadKB() {
+let _kbSearchTimer = null;
+
+async function loadKB(silent = false) {
   const body = document.getElementById("workspace-body");
-  body.innerHTML = renderSkeleton(6);
+  if (!silent) body.innerHTML = renderSkeleton(6);
   try {
     const data = await api(`/api/kb/documents?q=${encodeURIComponent(state.kbSearch)}`);
     state.kb = data;
@@ -1743,12 +1746,23 @@ function renderKB(kb) {
     if (e.dataTransfer.files?.[0]) await uploadKbFile(e.dataTransfer.files[0]);
   });
   fi.addEventListener("change", async (e) => {
-    if (e.target.files?.[0]) await uploadKbFile(e.target.files[0]);
+    const file = e.target.files?.[0];
+    if (!file) return;
+    e.target.value = "";
+    await uploadKbFile(file);
   });
 
   document.getElementById("kb-search-input").addEventListener("input", (e) => {
     state.kbSearch = e.target.value;
-    loadKB();
+    clearTimeout(_kbSearchTimer);
+    _kbSearchTimer = setTimeout(async () => {
+      await loadKB(true);
+      const inp = document.getElementById("kb-search-input");
+      if (inp) {
+        inp.focus();
+        inp.setSelectionRange(inp.value.length, inp.value.length);
+      }
+    }, 180);
   });
 
   document.getElementById("kb-run-update")?.addEventListener("click", async () => {

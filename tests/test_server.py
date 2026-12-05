@@ -468,6 +468,71 @@ class RudraServerTests(unittest.TestCase):
         pdf_bot_reply = pdf_res["conversation"]["turns"][-1]["text"]
         self.assertIn("restarting the gateway module", pdf_bot_reply.lower())
 
+    def test_multilingual_starters_broken_item_and_live_kb_rag_sync(self) -> None:
+        _, adm = self._req("POST", "/api/auth/login", {"user_id": "admin", "token": "rudra-admin"})
+        _, cust = self._req("POST", "/api/auth/login", {"user_id": "customer", "token": "rudra-user"})
+        adm_tok = adm["token"]
+        cust_tok = cust["token"]
+
+        # Upload sample KB docs via API and verify RAG syncs without server restart
+        warranty_md = (
+            "---\n"
+            "title: Hardware Warranty FAQ\n"
+            "doc_type: faq\n"
+            "doc_version: 1.0\n"
+            "product: SKU-PRO-900\n"
+            "region: GLOBAL\n"
+            "access_level: public\n"
+            "effective_date: 2026-01-01\n"
+            "---\n"
+            "SKU-PRO-900 and standard orders include a 2 year hardware warranty covering "
+            "manufacturing defects and items that arrived broken or damaged in transit. "
+            "Replacement units ship within 48 business hours after verification.\n"
+        )
+        code_up, up_res = self._req(
+            "POST",
+            "/api/kb/upload",
+            {"filename": "warranty.md", "content": warranty_md},
+            token=adm_tok,
+        )
+        self.assertEqual(code_up, 200)
+        self.assertEqual(up_res["update_outcome"]["status"], "activated")
+        self.assertTrue(
+            any(d.doc_id == "warranty.md" for d in self.pipeline.rag.list_documents())
+        )
+
+        # 1. Spanish starter prompt retrieves English refund KB + answers in Spanish session
+        code_es, es_res = self._req(
+            "POST",
+            "/api/conversations",
+            {"message": "Hola, necesito ayuda con un reembolso para mi pedido ORD-100"},
+            token=cust_tok,
+        )
+        self.assertEqual(code_es, 200)
+        self.assertEqual(es_res["conversation"]["multilingual"]["primary_language"], "es")
+        es_reply = es_res["conversation"]["turns"][-1]["text"]
+        self.assertIn("ORD-100", es_reply)
+        self.assertIn("30 days", es_reply)
+
+        # 2. Broken item complaint gets empathetic tone + grounded warranty answer
+        code_br, br_res = self._req(
+            "POST",
+            "/api/conversations",
+            {"message": "My order ORD-500 arrived broken — what should I do?"},
+            token=cust_tok,
+        )
+        self.assertEqual(code_br, 200)
+        br_reply = br_res["conversation"]["turns"][-1]["text"]
+        self.assertIn("sorry", br_reply.lower())
+        self.assertIn("48 business hours", br_reply.lower())
+
+        # 3. Deleting KB doc removes it from live RAG immediately
+        code_del, _ = self._req("DELETE", "/api/kb/documents/warranty.md", token=adm_tok)
+        self.assertEqual(code_del, 200)
+        self.assertFalse(
+            any(d.doc_id == "warranty.md" for d in self.pipeline.rag.list_documents())
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
