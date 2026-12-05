@@ -1,0 +1,11 @@
+{
+  "workspace_dir": "./kb_data",
+  "maintenance_window_start_utc": "00:00",
+  "maintenance_window_end_utc": "00:00",
+  "confidence_escalation_threshold": 0.35,
+  "supported_languages": ["en", "es", "fr", "de"],
+  "session_inactivity_timeout_minutes": 30.0,
+  "session_summary_retention_hours": 24.0,
+  "require_auth_for_queries": false,
+  "require_tokens": false
+}

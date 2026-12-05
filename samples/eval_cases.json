@@ -1,0 +1,14 @@
+[
+  {
+    "case_id": "refund_window",
+    "query": "What is the refund window for SKU-PRO-900?",
+    "expected_keywords": ["30 days", "refund"],
+    "expected_doc_ids": ["refunds.md"]
+  },
+  {
+    "case_id": "err_502",
+    "query": "How do I fix ERR_502 on SKU-PRO-900?",
+    "expected_keywords": ["gateway", "ERR_502"],
+    "expected_doc_ids": ["troubleshooting_err502.md"]
+  }
+]

@@ -1,0 +1,29 @@
+# Python bytecode / build artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+build/
+dist/
+
+# Virtual environments & local env secrets
+.venv/
+venv/
+env/
+.env
+.env.*
+
+# IDE / OS metadata
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Runtime workspace state (keep directory structure, exclude mutable runtime files)
+kb_data/state/
+kb_data/versions/
+kb_data/uploads/
+kb_data/quarantine/
+kb_data/queue/
+*.log

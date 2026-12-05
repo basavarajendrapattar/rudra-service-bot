@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "kb-pipeline"
+version = "1.0.0"
+description = "Production pipeline for updating, securing, evaluating, and monitoring a chatbot knowledge base."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.scripts]
+kb-pipeline = "kb_pipeline.cli:main"
+
+[tool.setuptools.package-data]
+kb_pipeline = ["web/*"]

@@ -1,0 +1,5 @@
+{
+  "workspace_dir": "./kb_data",
+  "maintenance_window_start_utc": "00:00",
+  "maintenance_window_end_utc": "00:00"
+}

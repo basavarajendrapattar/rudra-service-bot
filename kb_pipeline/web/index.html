@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Rudra — The Service Bot</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- Persistent Dark Sidebar -->
+    <aside id="sidebar" class="sidebar" aria-label="Primary Navigation">
+      <div class="sidebar-brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M12 2L2 7l10 5 10-5-10-5z"/>
+            <path d="M2 17l10 5 10-5"/>
+            <path d="M2 12l10 5 10-5"/>
+          </svg>
+        </div>
+        <div class="brand-text">
+          <span class="brand-name">Rudra</span>
+          <span class="brand-sub">The Service Bot</span>
+        </div>
+        <button id="mobile-close-btn" class="icon-btn mobile-only" type="button" aria-label="Close navigation">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+
+      <div class="sidebar-top-action">
+        <button id="sidebar-new-chat-btn" class="new-chat-btn" type="button">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+          <span>New Chat</span>
+        </button>
+      </div>
+
+      <nav class="sidebar-nav" id="sidebar-nav">
+        <button class="nav-item active" data-view="chat" type="button">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3l1.9 4.8L19 9.7l-5.1 1.9L12 16.5l-1.9-4.9L5 9.7l5.1-1.9L12 3z"/></svg>
+          <span>Ask Rudra</span>
+        </button>
+
+        <div id="recent-chats-label" class="sidebar-section-label">Recent Chats</div>
+        <div id="sidebar-recent-chats" class="recent-chats-list"></div>
+
+        <div id="ops-section-label" class="sidebar-section-label hidden">Operations &amp; Admin</div>
+        <button class="nav-item hidden" data-view="overview" type="button">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg>
+          <span>Overview</span>
+        </button>
+        <button class="nav-item hidden" data-view="live" type="button">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+          <span>Live Conversations</span>
+          <span id="nav-live-badge" class="nav-badge hidden">0</span>
+        </button>
+        <button class="nav-item hidden" data-view="history" type="button">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 15"/></svg>
+          <span>Conversation History</span>
+        </button>
+        <button class="nav-item hidden" data-view="kb" type="button">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+          <span>Knowledge Base</span>
+        </button>
+        <button class="nav-item hidden" data-view="analytics" type="button">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+          <span>AI Analytics</span>
+        </button>
+        <button class="nav-item hidden" data-view="config" type="button">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 2a4 4 0 0 1 4 4v2h2a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2V6a4 4 0 0 1 4-4z"/><circle cx="9.5" cy="13.5" r="1"/><circle cx="14.5" cy="13.5" r="1"/></svg>
+          <span>Bot Configuration</span>
+        </button>
+        <button class="nav-item hidden" data-view="settings" type="button">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.77 1.02 1.41 1.09H21a2 2 0 0 1 0 4h-.09c-.64.07-1.15.49-1.51 1z"/></svg>
+          <span>Settings</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="sse-status" id="sse-status">
+          <span class="status-dot connecting" id="sse-dot"></span>
+          <span id="sse-label">Connecting...</span>
+        </div>
+        <div class="user-card" id="user-card">
+          <div class="user-avatar" id="user-avatar">OP</div>
+          <div class="user-meta">
+            <div class="user-name" id="user-name">Not signed in</div>
+            <div class="user-role" id="user-role">Authentication required</div>
+          </div>
+          <button class="btn-ghost-sm" id="switch-user-btn" type="button" title="Switch account">Switch</button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Content Area -->
+    <div class="main-wrap">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button id="mobile-menu-btn" class="icon-btn mobile-only" type="button" aria-label="Open navigation">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+          </button>
+          <div>
+            <h1 class="page-title" id="page-title">Overview</h1>
+            <p class="page-subtitle" id="page-subtitle">Real-time operational metrics and system health</p>
+          </div>
+        </div>
+        <div class="topbar-actions" id="topbar-actions">
+          <span class="pill pill-accent" id="role-view-pill">Customer Portal</span>
+          <span class="pill pill-neutral hidden" id="kb-version-pill">KB: --</span>
+          <button class="btn btn-secondary btn-sm hidden" id="refresh-btn" type="button">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+            <span>Refresh</span>
+          </button>
+          <button class="btn btn-primary btn-sm" id="new-chat-shortcut-btn" type="button">+ New Chat</button>
+        </div>
+      </header>
+
+      <main class="workspace-body" id="workspace-body">
+        <!-- Views rendered dynamically by app.js -->
+      </main>
+    </div>
+  </div>
+
+  <!-- Auth / Sign-in Modal -->
+  <div id="auth-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="auth-modal-title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <div>
+          <h2 id="auth-modal-title" class="modal-title">Sign in to Rudra</h2>
+          <p class="modal-desc">Authenticate with a registered RBAC principal to access live operations.</p>
+        </div>
+      </div>
+      <form id="auth-form" class="form-stack">
+        <div class="field">
+          <label for="auth-user-id">User ID</label>
+          <input id="auth-user-id" type="text" value="admin" required autocomplete="username" />
+        </div>
+        <div class="field">
+          <label for="auth-token">Access Token</label>
+          <input id="auth-token" type="password" value="rudra-admin" required autocomplete="current-password" />
+        </div>
+        <div class="quick-roles">
+          <span class="muted-xs">Switch workspace by role:</span>
+          <button type="button" class="chip-btn" data-demo-user="customer" data-demo-token="rudra-user">customer (Chat Only)</button>
+          <button type="button" class="chip-btn" data-demo-user="viewer" data-demo-token="rudra-viewer">viewer (Analyst)</button>
+          <button type="button" class="chip-btn" data-demo-user="editor" data-demo-token="rudra-editor">editor (KB Docs)</button>
+          <button type="button" class="chip-btn" data-demo-user="operator" data-demo-token="rudra-ops">operator (Support)</button>
+          <button type="button" class="chip-btn" data-demo-user="admin" data-demo-token="rudra-admin">admin (All Access)</button>
+        </div>
+        <div id="auth-error" class="inline-error hidden"></div>
+        <div class="modal-actions">
+          <button type="button" id="auth-cancel-btn" class="btn btn-secondary hidden">Cancel</button>
+          <button type="submit" class="btn btn-primary">Sign In</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Confirmation Dialog Modal -->
+  <div id="confirm-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
+    <div class="modal-card modal-sm">
+      <div class="modal-header">
+        <h2 id="confirm-title" class="modal-title">Confirm action</h2>
+      </div>
+      <p id="confirm-message" class="modal-desc"></p>
+      <div class="modal-actions">
+        <button id="confirm-cancel" type="button" class="btn btn-secondary">Cancel</button>
+        <button id="confirm-ok" type="button" class="btn btn-danger">Confirm</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Generic Drawer / Transcript Modal -->
+  <div id="detail-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-card modal-lg">
+      <div class="modal-header">
+        <div>
+          <h2 id="detail-modal-title" class="modal-title">Details</h2>
+          <p id="detail-modal-sub" class="modal-desc"></p>
+        </div>
+        <button id="detail-modal-close" class="icon-btn" type="button" aria-label="Close">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <div id="detail-modal-body" class="detail-modal-body"></div>
+    </div>
+  </div>
+
+  <!-- Toast Container -->
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

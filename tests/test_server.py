@@ -1,0 +1,380 @@
+"""Integration tests for Rudra HTTP REST API, SSE streaming, auth/RBAC, and static UI serving."""
+
+from __future__ import annotations
+
+import json
+import tempfile
+import threading
+import unittest
+from datetime import datetime, timezone
+from pathlib import Path
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+from kb_pipeline import (
+    KnowledgeBasePipeline,
+    PipelineConfig,
+    RudraBackendApp,
+    SimulatedClock,
+    create_http_server,
+)
+
+
+class RudraServerTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.workspace = Path(self.tmp.name) / "srv_ws"
+        self.clock = SimulatedClock(datetime(2026, 8, 1, 10, 0, tzinfo=timezone.utc))
+        self.config = PipelineConfig(
+            workspace_dir=self.workspace,
+            maintenance_window_start_utc="00:00",
+            maintenance_window_end_utc="00:00",
+            require_auth_for_queries=True,
+            require_tokens=True,
+        )
+        self.config.source_dir.mkdir(parents=True, exist_ok=True)
+        (self.config.source_dir / "refunds.md").write_text(
+            "Refunds for SKU-PRO-900 are processed within 30 days of purchase.",
+            encoding="utf-8",
+        )
+        self.pipeline = KnowledgeBasePipeline(config=self.config, clock=self.clock)
+        self.app = RudraBackendApp(self.pipeline, bootstrap_demo_users=True)
+        self.server = create_http_server(self.app, host="127.0.0.1", port=0)
+        self.port = self.server.server_address[1]
+        self.base = f"http://127.0.0.1:{self.port}"
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+
+    def tearDown(self) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join(timeout=2)
+        self.tmp.cleanup()
+
+    def _req(self, method: str, path: str, body=None, token: str | None = None):
+        headers = {}
+        data = None
+        if body is not None:
+            data = json.dumps(body).encode("utf-8")
+            headers["Content-Type"] = "application/json"
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
+        req = Request(f"{self.base}{path}", data=data, headers=headers, method=method)
+        try:
+            with urlopen(req, timeout=5) as resp:
+                return resp.status, json.loads(resp.read().decode("utf-8"))
+        except HTTPError as err:
+            return err.code, json.loads(err.read().decode("utf-8"))
+
+    def test_static_frontend_and_auth_rbac(self) -> None:
+        # Static UI assets served cleanly
+        for path in ("/", "/styles.css", "/app.js"):
+            with urlopen(f"{self.base}{path}", timeout=5) as resp:
+                self.assertEqual(resp.status, 200)
+                body = resp.read().decode("utf-8")
+                if path == "/":
+                    self.assertIn("Rudra", body)
+                    self.assertIn("Ask Rudra", body)
+                    self.assertIn("New Chat", body)
+
+        # Strict mode (require_tokens=True): demo quick-start disabled
+        code_mode, mode_data = self._req("GET", "/api/auth/mode")
+        self.assertEqual(code_mode, 200)
+        self.assertFalse(mode_data["demo_available"])
+        code_demo, _ = self._req("POST", "/api/auth/demo", {"user_id": "admin"})
+        self.assertEqual(code_demo, 403)
+
+        # Unauthenticated API call returns 401
+        code, _ = self._req("GET", "/api/overview")
+        self.assertEqual(code, 401)
+
+        # Bad login returns 401
+        code_bad, _ = self._req("POST", "/api/auth/login", {"user_id": "admin", "token": "wrong"})
+        self.assertEqual(code_bad, 401)
+
+        # Valid logins
+        code_adm, adm_auth = self._req("POST", "/api/auth/login", {"user_id": "admin", "token": "rudra-admin"})
+        self.assertEqual(code_adm, 200)
+        code_cust, cust_auth = self._req("POST", "/api/auth/login", {"user_id": "customer", "token": "rudra-user"})
+        self.assertEqual(code_cust, 200)
+
+        # Customer cannot access admin/operator endpoints (403)
+        code_forb, _ = self._req("GET", "/api/audit", token=cust_auth["token"])
+        self.assertEqual(code_forb, 403)
+        code_forb_up, _ = self._req(
+            "POST",
+            "/api/kb/upload",
+            {"filename": "hack.md", "content": "hello world test"},
+            token=cust_auth["token"],
+        )
+        self.assertEqual(code_forb_up, 403)
+
+        # Admin can list overview & KB
+        code_ov, ov = self._req("GET", "/api/overview", token=adm_auth["token"])
+        self.assertEqual(code_ov, 200)
+        self.assertEqual(ov["bot_profile"]["bot_name"], "Rudra")
+
+    def test_live_sse_streaming_conversations_kb_analytics_and_config(self) -> None:
+        _, adm_auth = self._req("POST", "/api/auth/login", {"user_id": "admin", "token": "rudra-admin"})
+        tok = adm_auth["token"]
+
+        # 1. Index initial KB doc
+        code_up, up_res = self._req("POST", "/api/kb/update", {}, token=tok)
+        self.assertEqual(code_up, 200)
+        self.assertEqual(up_res["status"], "activated")
+
+        # 2. Open SSE stream and capture events emitted during a customer message
+        captured_events: list[str] = []
+        sse_ready = threading.Event()
+
+        def _read_sse():
+            with urlopen(f"{self.base}/api/events?token={tok}", timeout=5) as resp:
+                while len(captured_events) < 4:
+                    line = resp.readline().decode("utf-8")
+                    if line.startswith("event: "):
+                        ev_name = line[len("event: ") :].strip()
+                        captured_events.append(ev_name)
+                        if ev_name == "connected":
+                            sse_ready.set()
+
+        t_sse = threading.Thread(target=_read_sse, daemon=True)
+        t_sse.start()
+        self.assertTrue(sse_ready.wait(timeout=3))
+
+        # 3. Send live customer message
+        code_msg, msg_res = self._req(
+            "POST",
+            "/api/conversations",
+            {
+                "customer_id": "cust-live-1",
+                "message": "What is the refund window for SKU-PRO-900?",
+            },
+            token=tok,
+        )
+        self.assertEqual(code_msg, 200)
+        cid = msg_res["conversation"]["conversation_id"]
+        self.assertIn("30 days", msg_res["conversation"]["turns"][-1]["text"])
+
+        t_sse.join(timeout=3)
+        self.assertIn("connected", captured_events)
+        self.assertIn("ai_typing", captured_events)
+        self.assertIn("ai_stream_chunk", captured_events)
+
+        # 4. Human agent reply, CSAT, escalate (with ticket), and resolve
+        code_ag, ag_res = self._req(
+            "POST",
+            f"/api/conversations/{cid}/agent-reply",
+            {"message": "I have confirmed your 30-day eligibility."},
+            token=tok,
+        )
+        self.assertEqual(code_ag, 200)
+        self.assertEqual(ag_res["turns"][-1]["sender"], "agent")
+
+        code_csat, csat_res = self._req(
+            "POST", f"/api/conversations/{cid}/csat", {"score": 5}, token=tok
+        )
+        self.assertEqual(code_csat, 200)
+        self.assertEqual(csat_res["csat_score"], 5)
+
+        code_res, res_conv = self._req(
+            "POST", f"/api/conversations/{cid}/resolve", {}, token=tok
+        )
+        self.assertEqual(code_res, 200)
+        self.assertTrue(res_conv["resolved"])
+
+        # 5. Start a second conversation and escalate with ticket creation
+        _, msg2 = self._req(
+            "POST",
+            "/api/conversations",
+            {"customer_id": "cust-live-2", "message": "Order ORD-800 is broken!"},
+            token=tok,
+        )
+        cid2 = msg2["conversation"]["conversation_id"]
+        code_esc, esc_res = self._req(
+            "POST",
+            f"/api/conversations/{cid2}/escalate",
+            {"reason": "Hardware escalation", "contact_email": "c2@example.com"},
+            token=tok,
+        )
+        self.assertEqual(code_esc, 200)
+        self.assertTrue(esc_res["escalated"])
+        self.assertIsNotNone(esc_res["ticket_id"])
+
+        # 6. Verify real Overview & Analytics metrics
+        _, ov = self._req("GET", "/api/overview", token=tok)
+        self.assertEqual(ov["kpis"]["total_conversations"], 2)
+        self.assertEqual(ov["kpis"]["resolved_conversations"], 1)
+        self.assertEqual(ov["kpis"]["escalated_conversations"], 1)
+        self.assertEqual(ov["kpis"]["csat_score"], 5.0)
+        self.assertEqual(ov["kpis"]["ai_resolution_rate"], 1.0)
+
+        _, an = self._req("GET", "/api/analytics", token=tok)
+        self.assertEqual(an["total_conversations"], 2)
+        self.assertEqual(an["csat_score"], 5.0)
+
+        # 7. Upload & delete KB doc via API
+        code_new, new_doc = self._req(
+            "POST",
+            "/api/kb/upload",
+            {
+                "filename": "warranty.md",
+                "content": "All SKU-PRO-900 devices carry a 2-year hardware warranty.",
+            },
+            token=tok,
+        )
+        self.assertEqual(code_new, 200)
+        self.assertEqual(new_doc["update_outcome"]["status"], "activated")
+
+        code_del, _ = self._req("DELETE", "/api/kb/documents/warranty.md", token=tok)
+        self.assertEqual(code_del, 200)
+
+        # 8. Update configuration via PATCH /api/config
+        code_cfg, _ = self._req(
+            "PATCH",
+            "/api/config",
+            {
+                "bot_profile": {"bot_name": "Rudra"},
+                "pipeline_config": {"confidence_escalation_threshold": 0.4},
+            },
+            token=tok,
+        )
+        self.assertEqual(code_cfg, 200)
+        _, cfg_get = self._req("GET", "/api/config", token=tok)
+        self.assertEqual(cfg_get["pipeline_config"]["confidence_escalation_threshold"], 0.4)
+
+    def test_beginner_demo_quick_start_when_require_tokens_false(self) -> None:
+        ws2 = Path(self.tmp.name) / "demo_ws"
+        cfg2 = PipelineConfig(workspace_dir=ws2, require_tokens=False)
+        pipe2 = KnowledgeBasePipeline(config=cfg2, clock=self.clock)
+        app2 = RudraBackendApp(pipe2, bootstrap_demo_users=True)
+        srv2 = create_http_server(app2, host="127.0.0.1", port=0)
+        port2 = srv2.server_address[1]
+        th2 = threading.Thread(target=srv2.serve_forever, daemon=True)
+        th2.start()
+        try:
+            with urlopen(f"http://127.0.0.1:{port2}/api/auth/mode", timeout=5) as r:
+                self.assertTrue(json.loads(r.read().decode())["demo_available"])
+            req = Request(
+                f"http://127.0.0.1:{port2}/api/auth/demo",
+                data=json.dumps({"user_id": "admin"}).encode(),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urlopen(req, timeout=5) as r:
+                demo = json.loads(r.read().decode())
+                self.assertEqual(demo["user_id"], "admin")
+                self.assertTrue(demo["token"])
+        finally:
+            srv2.shutdown()
+            srv2.server_close()
+            th2.join(timeout=2)
+
+    def test_customer_isolation_and_per_role_restrictions(self) -> None:
+        _, adm = self._req("POST", "/api/auth/login", {"user_id": "admin", "token": "rudra-admin"})
+        _, cust = self._req("POST", "/api/auth/login", {"user_id": "customer", "token": "rudra-user"})
+        _, ops = self._req("POST", "/api/auth/login", {"user_id": "operator", "token": "rudra-ops"})
+        _, ed = self._req("POST", "/api/auth/login", {"user_id": "editor", "token": "rudra-editor"})
+        _, vw = self._req("POST", "/api/auth/login", {"user_id": "viewer", "token": "rudra-viewer"})
+
+        # Admin creates a conversation for another customer
+        _, adm_conv = self._req(
+            "POST",
+            "/api/conversations",
+            {"customer_id": "other-vip", "message": "VIP secret order ORD-999"},
+            token=adm["token"],
+        )
+        other_cid = adm_conv["conversation"]["conversation_id"]
+
+        # Customer creates their own conversation
+        _, cust_conv = self._req(
+            "POST",
+            "/api/conversations",
+            {"customer_id": "spoofed-vip", "message": "My refund question"},
+            token=cust["token"],
+        )
+        # Backend enforces customer's own user_id ("customer"), preventing impersonation
+        self.assertEqual(cust_conv["conversation"]["customer_id"], "customer")
+        my_cid = cust_conv["conversation"]["conversation_id"]
+
+        # Customer listing sees ONLY their own conversation, NOT other-vip
+        code_list, cust_list = self._req("GET", "/api/conversations", token=cust["token"])
+        self.assertEqual(code_list, 200)
+        self.assertEqual([c["conversation_id"] for c in cust_list["items"]], [my_cid])
+
+        # Customer cannot fetch other-vip conversation or admin/ops/analytics/kb endpoints
+        self.assertEqual(self._req("GET", f"/api/conversations/{other_cid}", token=cust["token"])[0], 403)
+        self.assertEqual(self._req("GET", "/api/overview", token=cust["token"])[0], 403)
+        self.assertEqual(self._req("GET", "/api/analytics", token=cust["token"])[0], 403)
+        self.assertEqual(self._req("GET", "/api/kb/documents", token=cust["token"])[0], 403)
+        self.assertEqual(self._req("GET", "/api/config", token=cust["token"])[0], 403)
+
+        # Viewer can read overview/analytics but cannot reply as agent or modify config
+        self.assertEqual(self._req("GET", "/api/overview", token=vw["token"])[0], 200)
+        self.assertEqual(
+            self._req("POST", f"/api/conversations/{other_cid}/agent-reply", {"message": "hi"}, token=vw["token"])[0],
+            403,
+        )
+
+        # Editor can upload KB docs but cannot activate/delete or update bot config
+        self.assertEqual(
+            self._req("POST", "/api/kb/upload", {"filename": "ed.md", "content": "Editor doc content test"}, token=ed["token"])[0],
+            200,
+        )
+        self.assertEqual(self._req("DELETE", "/api/kb/documents/ed.md", token=ed["token"])[0], 403)
+        self.assertEqual(self._req("PATCH", "/api/config", {"bot_profile": {"bot_name": "X"}}, token=ed["token"])[0], 403)
+
+        # Operator can reply as agent and manage KB, but cannot change admin config
+        self.assertEqual(
+            self._req("POST", f"/api/conversations/{other_cid}/agent-reply", {"message": "Operator here"}, token=ops["token"])[0],
+            200,
+        )
+        self.assertEqual(self._req("PATCH", "/api/config", {"bot_profile": {"bot_name": "X"}}, token=ops["token"])[0], 403)
+
+    def test_exports_and_security_headers(self) -> None:
+        _, adm = self._req("POST", "/api/auth/login", {"user_id": "admin", "token": "rudra-admin"})
+        _, cust = self._req("POST", "/api/auth/login", {"user_id": "customer", "token": "rudra-user"})
+        tok = adm["token"]
+
+        _, c_res = self._req(
+            "POST",
+            "/api/conversations",
+            {"customer_id": "exp-cust", "message": "Hello, check ORD-101 refund"},
+            token=tok,
+        )
+        cid = c_res["conversation"]["conversation_id"]
+
+        # Verify Markdown transcript export + security headers
+        req_md = Request(
+            f"{self.base}/api/conversations/{cid}/export?format=md",
+            headers={"Authorization": f"Bearer {tok}"},
+        )
+        with urlopen(req_md, timeout=5) as resp:
+            self.assertEqual(resp.status, 200)
+            self.assertEqual(resp.headers.get("X-Content-Type-Options"), "nosniff")
+            self.assertEqual(resp.headers.get("X-Frame-Options"), "DENY")
+            md_body = resp.read().decode("utf-8")
+            self.assertIn(f"# Conversation {cid}", md_body)
+            self.assertIn("ORD-101", md_body)
+
+        # Verify CSV analytics export
+        req_csv = Request(
+            f"{self.base}/api/analytics/export?format=csv",
+            headers={"Authorization": f"Bearer {tok}"},
+        )
+        with urlopen(req_csv, timeout=5) as resp:
+            self.assertEqual(resp.status, 200)
+            csv_body = resp.read().decode("utf-8")
+            self.assertIn("total_conversations,1", csv_body)
+
+        # Customer cannot export another customer's transcript
+        req_forb = Request(
+            f"{self.base}/api/conversations/{cid}/export?format=md",
+            headers={"Authorization": f"Bearer {cust['token']}"},
+        )
+        with self.assertRaises(HTTPError) as ctx:
+            urlopen(req_forb, timeout=5)
+        self.assertEqual(ctx.exception.code, 403)
+
+
+if __name__ == "__main__":
+    unittest.main()
