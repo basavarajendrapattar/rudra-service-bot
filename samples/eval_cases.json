@@ -1,20 +1,20 @@
 [
   {
-    "case_id": "virtual_internship",
-    "query": "Do you provide any virtual internship?",
-    "expected_keywords": ["Yes"],
-    "expected_doc_ids": ["training_faq_dataset.csv"]
+    "case_id": "shipping_speed",
+    "query": "How fast are Standard and Express shipping?",
+    "expected_keywords": ["Standard Shipping", "Express Shipping", "3 to 5 business days"],
+    "expected_doc_ids": ["shipping_delivery_policy.md"]
   },
   {
-    "case_id": "course_refund_policy",
-    "query": "What is the refund window for a course enrollment order?",
-    "expected_keywords": ["14 days", "refund"],
-    "expected_doc_ids": ["course_refund_policy.md"]
+    "case_id": "return_refund_window",
+    "query": "What is the return and refund window for physical hardware?",
+    "expected_keywords": ["30-day", "100% refund"],
+    "expected_doc_ids": ["returns_refund_warranty_policy.md"]
   },
   {
-    "case_id": "mac_powerbi",
-    "query": "How can I use PowerBI on my Mac system?",
-    "expected_keywords": ["VirtualBox", "Windows"],
-    "expected_doc_ids": ["training_faq_dataset.csv"]
+    "case_id": "order_cancellation_rule",
+    "query": "Which order statuses allow cancellation with an automatic refund?",
+    "expected_keywords": ["placed", "processing"],
+    "expected_doc_ids": ["payment_order_security_policy.md"]
   }
 ]
