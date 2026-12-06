@@ -2,6 +2,7 @@
 title: ApexShop Shipping & Delivery Policy
 doc_type: policy
 doc_version: 2.0
+policy_topic: shipping_delivery
 product: ALL
 region: GLOBAL
 access_level: public

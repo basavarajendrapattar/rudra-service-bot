@@ -526,7 +526,10 @@ class SentimentEscalationEngine:
             elif sent_res.label == SentimentLabel.URGENT:
                 activated_condition = "urgent_complaint"
                 reason = "Customer message classified as urgent complaint."
-            elif sent_res.negative_turns_in_history >= self.repeated_negative_threshold:
+            elif (
+                sent_res.label in _NEGATIVE_SENTIMENTS
+                and sent_res.negative_turns_in_history >= self.repeated_negative_threshold
+            ):
                 activated_condition = "repeated_negative_messages"
                 reason = (
                     f"Repeated negative sentiment detected across "

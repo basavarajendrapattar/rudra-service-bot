@@ -37,7 +37,7 @@ from .models import (
     VersionError,
 )
 from .pipeline import KnowledgeBasePipeline
-from .rag import parse_document_with_frontmatter, parse_faq_csv
+from .rag import RAGKnowledgeAssistant, parse_document_with_frontmatter, parse_faq_csv
 from .security import AuthContext, Permission, ROLE_PERMISSIONS, Role
 from .tickets import BusinessHoursConfig, ConversationTurn, SLAPolicy, SupportAgent
 
@@ -136,6 +136,7 @@ class RudraBackendApp:
         self._sessions: dict[str, AuthContext] = {}
         self._demo_credentials: dict[str, str] = {}
         self._processing_docs: set[str] = set()
+        self._rag_by_org: dict[str, RAGKnowledgeAssistant] = {}
 
         env_req_tokens = os.environ.get("RUDRA_REQUIRE_TOKENS", "").strip().lower()
         if env_req_tokens in ("1", "true", "yes"):
@@ -169,8 +170,38 @@ class RudraBackendApp:
 
         self._ensure_bot_profile()
 
+    def _get_rag_for_org(self, org_id: str) -> RAGKnowledgeAssistant:
+        """Return the active RAG assistant for `org_id`, lazily loading org-isolated docs when non-default."""
+        if org_id == "org-store":
+            return self.pipeline.rag
+        cached = self._rag_by_org.get(org_id)
+        if cached is not None:
+            return cached
+        org_rag = RAGKnowledgeAssistant(
+            clock=self.pipeline.clock,
+            metrics=self.pipeline.metrics,
+            audit=self.pipeline.audit,
+            injection_detector=self.pipeline.injection_detector,
+            masker=self.pipeline.masker,
+            min_confidence=self.pipeline.config.confidence_escalation_threshold,
+            llm_generator=getattr(self.pipeline.rag, "llm_generator", None),
+        )
+        src_dir = self.pipeline.orgs.org_source_dir(org_id)
+        if src_dir.exists():
+            for fp in sorted(p for p in src_dir.rglob("*") if p.is_file()):
+                rel = fp.relative_to(src_dir).as_posix()
+                raw = fp.read_text(encoding="utf-8", errors="ignore")
+                if rel.lower().endswith(".csv"):
+                    for faq_doc in parse_faq_csv(rel, raw):
+                        org_rag.add_document(faq_doc)
+                elif fp.suffix.lower() in self.pipeline.config.allowed_extensions:
+                    org_rag.add_document(parse_document_with_frontmatter(rel, raw))
+        self._rag_by_org[org_id] = org_rag
+        return org_rag
+
     def _sync_rag_snapshot(self) -> None:
         """Synchronize RAGKnowledgeAssistant with the active versioned KB snapshot."""
+        self._rag_by_org.clear()
         active_id = self.pipeline.versions.get_active_version_id()
         if not active_id:
             return
@@ -720,10 +751,11 @@ class RudraBackendApp:
             }
 
         profile = self._ensure_bot_profile()
+        org_rag = self._get_rag_for_org(org_id)
         use_rag = bool(
             body.get("use_rag")
             if "use_rag" in body
-            else (profile.get("prefer_rag_when_available") and bool(self.pipeline.rag.list_documents()))
+            else (profile.get("prefer_rag_when_available") and bool(org_rag.list_documents()))
         )
 
         # Notify SSE clients that AI is typing
@@ -738,7 +770,7 @@ class RudraBackendApp:
             },
         )
 
-        # Run multilingual NLU + session lifecycle first
+        # Run multilingual NLU + session lifecycle
         ml_resp = self.pipeline.chat_multilingual(
             customer_id=customer_id,
             message=message,
@@ -752,7 +784,6 @@ class RudraBackendApp:
             ml_resp.primary_language == "en"
             and ml_resp.intent not in ("greeting", "thanks")
             and not ml_resp.corrected_fields
-            and ml_resp.restored_summary is None
         ):
             orch_res = self.pipeline.ai.handle_customer_turn(
                 auth=auth,
@@ -762,16 +793,33 @@ class RudraBackendApp:
                 known_order_ids=conv_ops.get("order_ids"),
             )
 
+        rag_citations: list[str] | None = None
         precomputed_core: str | None = None
-        if orch_res is not None and orch_res.handled_by_tool:
+        if ml_resp.intent == "greeting":
+            org_obj = self.pipeline.orgs.get_organization(org_id)
+            welcome = (org_obj.branding.get("welcome_message") if org_obj else "") or ml_resp.answer
+            precomputed_core = welcome
+        elif ml_resp.intent == "thanks" or ml_resp.primary_language != "en" or bool(ml_resp.corrected_fields):
+            precomputed_core = ml_resp.answer
+        elif orch_res is not None and orch_res.handled_by_tool:
             precomputed_core = orch_res.reply_text
-        elif (
-            ml_resp.intent in ("greeting", "thanks")
-            or ml_resp.primary_language != "en"
-            or ml_resp.needs_clarification
-            or ml_resp.restored_summary is not None
-            or bool(ml_resp.corrected_fields)
-        ):
+        elif use_rag and org_rag.list_documents():
+            rag_ans = org_rag.answer(
+                message,
+                auth=auth,
+                region=body.get("region"),
+                product=body.get("product"),
+            )
+            if rag_ans.status in ("answered", "refused"):
+                precomputed_core = rag_ans.answer
+                rag_citations = list(rag_ans.cited_doc_ids)
+            elif rag_ans.needs_clarification and rag_ans.refusal_or_clarification_reason != "insufficient_evidence":
+                precomputed_core = rag_ans.answer
+            elif ml_resp.needs_clarification and ml_resp.clarification_reason == "low_language_confidence":
+                precomputed_core = ml_resp.answer
+            else:
+                precomputed_core = rag_ans.answer
+        elif ml_resp.needs_clarification:
             precomputed_core = ml_resp.answer
 
         t_ai = time.perf_counter()
@@ -785,6 +833,7 @@ class RudraBackendApp:
             product=body.get("product"),
             resolved=bool(body.get("resolved", False)),
             precomputed_policy_core=precomputed_core,
+            precomputed_cited_doc_ids=rag_citations,
         )
         total_lat_ms = (time.perf_counter() - t_ai) * 1000.0 + (
             orch_res.latency_ms if orch_res else 0.0

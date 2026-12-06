@@ -769,6 +769,7 @@ class RAGKnowledgeAssistant:
                     (
                         d.metadata.product.lower(),
                         d.metadata.region.upper(),
+                        (d.metadata.policy_topic or "general").lower(),
                         d.metadata.effective_date or "",
                         parse_version_tuple(d.metadata.doc_version),
                     )

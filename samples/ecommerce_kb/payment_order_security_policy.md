@@ -2,6 +2,7 @@
 title: ApexShop Payments, Cancellations & Security Policy
 doc_type: policy
 doc_version: 2.0
+policy_topic: payment_cancellation
 product: ALL
 region: GLOBAL
 access_level: public

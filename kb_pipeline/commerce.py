@@ -377,9 +377,23 @@ class CommerceService:
             "SELECT * FROM products WHERE org_id = ? AND status = 'active' ORDER BY name ASC",
             (org_id,),
         )
-        tokens = [t for t in query.lower().replace(",", " ").split() if len(t) >= 2]
-        stop = {"for", "with", "under", "below", "the", "and", "can", "you", "recommend", "need", "want", "find", "show", "me", "any", "good", "best", "product", "products"}
-        terms = [t for t in tokens if t not in stop] or tokens
+        tokens = [t.strip("?!.,'\"") for t in query.lower().replace(",", " ").split()]
+        stop = {
+            "for", "with", "under", "below", "the", "and", "can", "you", "recommend",
+            "need", "want", "find", "show", "me", "any", "good", "best", "product",
+            "products", "what", "which", "is", "are", "on", "in", "of", "to", "do",
+            "does", "have", "has", "about", "tell", "warranty", "price", "cost",
+            "how", "much", "many", "this", "that", "your", "my", "please", "some",
+            "looking", "buy", "sell", "carrying", "carry",
+        }
+        terms = [
+            t for t in tokens
+            if t and t not in stop and (len(t) >= 3 or t in ("4k", "bt", "pc"))
+        ]
+        if not query.strip():
+            terms = []
+        elif not terms:
+            return []
         cat_l = category.strip().lower()
 
         scored: list[tuple[int, Product]] = []

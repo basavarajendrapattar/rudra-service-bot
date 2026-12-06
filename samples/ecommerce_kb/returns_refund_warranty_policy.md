@@ -2,6 +2,7 @@
 title: ApexShop Returns, Refunds & Warranty Policy
 doc_type: policy
 doc_version: 2.0
+policy_topic: returns_warranty
 product: ALL
 region: GLOBAL
 access_level: public

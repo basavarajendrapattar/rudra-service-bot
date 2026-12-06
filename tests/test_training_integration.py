@@ -77,8 +77,8 @@ class TrainingDatasetIntegrationTests(unittest.TestCase):
             ("difference between Business Analyst and Data Analyst", "business"),
             ("who are you", "Nullclass"),
             ("tell me about lifetime access", "Yes"),
-            ("hi", "Nullclass"),
-            ("hello", "Nullclass"),
+            ("hi", "Rudra"),
+            ("hello", "Rudra"),
             ("thank you", "welcome"),
         ]:
             res = self.app.post_customer_message(self.cust, {"message": natural_q})

@@ -272,11 +272,13 @@ class AIOrchestrator:
                 "backpack",
                 "usb-c",
                 "laptop stand",
+                "laptop",
                 "in stock",
                 "price of",
                 "catalog",
                 "looking to buy",
                 "do you sell",
+                "do you have",
             )
         ):
             return "product_search"
@@ -355,10 +357,26 @@ class AIOrchestrator:
                         in_stock_only=("in stock" in message.lower() or "available" in message.lower()),
                         limit=4,
                     )
-                    if not matches:
+                    if not matches and any(
+                        g in message.lower()
+                        for g in ("catalog", "what do you sell", "show products", "all products", "recommend products")
+                    ):
                         matches = self.commerce.search_products(org_id=org_id, query="", max_price=max_p, limit=4)
 
-                if matches:
+                is_warranty_q = "warranty" in message.lower()
+                if matches and is_warranty_q:
+                    handled = True
+                    confidence = 0.94
+                    lines = []
+                    for p in matches[:2]:
+                        months = max(1, round(p.warranty_days / 30))
+                        lines.append(
+                            f"**{p.name}** (`{p.sku}`) includes a **{p.warranty_days}-day ({months}-month) manufacturer warranty** "
+                            "covering manufacturing defects, with replacement units dispatched within 48 business hours after verification."
+                        )
+                        tool_cards.append({"type": "product", "data": p.to_dict()})
+                    reply_text = "\n".join(lines)
+                elif matches:
                     handled = True
                     confidence = 0.92
                     lines = ["Here are the matching products from our verified catalog:"]
@@ -371,12 +389,15 @@ class AIOrchestrator:
                     reply_text = "\n".join(lines)
                 elif not sku_matches:
                     handled = True
-                    clarify = True
-                    confidence = 0.65
+                    clarify = False
+                    confidence = 0.78
+                    sample_prods = self.commerce.search_products(org_id=org_id, query="", limit=4)
+                    cats = ", ".join(sorted({p.category for p in sample_prods}))
+                    examples = ", ".join(f"{p.name} (`{p.sku}`)" for p in sample_prods[:2])
                     reply_text = (
-                        "I couldn't find an exact product matching those criteria in our active catalog. "
-                        "Could you share a product name, category (Audio, Peripherals, Wearables, Accessories), or SKU?"
-                    )
+                        f"We don't currently carry an exact match for that item in our active catalog. "
+                        + (f"Our active categories are {cats} (for example: {examples})." if sample_prods else "")
+                    ).strip()
 
             # 3. Order Status & Shipment Tracking
             elif intent in ("order_status", "shipment_tracking"):
