@@ -1,12 +1,29 @@
 """Public exports for kb_pipeline."""
 
+from .ai_orchestrator import AIOrchestrator, AIPromptConfig, OrchestratorResult
 from .chatbot import ChatbotRuntime
 from .clock import Clock, SimulatedClock, SystemClock
 from .config import PipelineConfig
+from .db import Database, hash_token
+from .commerce import (
+    CommerceService,
+    CustomerProfile,
+    Order,
+    Product,
+    ReturnRequest,
+    Shipment,
+)
 from .extraction import compare_evidence, extract_entities
 from .ingestion import DocumentIngestor
 from .llm import LLMGenerator, OptionalHTTPLLMGenerator
 from .media import assess_image_quality, encode_png_grayscale, extract_pdf_text, validate_attachment_bytes
+from .orgs import (
+    DEFAULT_ECOMMERCE_ORG_ID,
+    DEFAULT_EDTECH_ORG_ID,
+    Organization,
+    OrganizationManager,
+    OrganizationSettings,
+)
 from .models import (
     AccessDeniedError,
     AttachmentAnalysis,
@@ -102,6 +119,8 @@ from .tickets import (
 from .versioning import VersionManager
 
 __all__ = [
+    "AIPromptConfig",
+    "AIOrchestrator",
     "AccessController",
     "AccessDeniedError",
     "AccessLevel",
@@ -119,9 +138,14 @@ __all__ = [
     "Citation",
     "ClaimVerificationResult",
     "Clock",
+    "CommerceService",
     "ConversationState",
     "ConversationTurn",
     "CustomerNotification",
+    "CustomerProfile",
+    "DEFAULT_ECOMMERCE_ORG_ID",
+    "DEFAULT_EDTECH_ORG_ID",
+    "Database",
     "DocumentChunk",
     "DocumentIngestor",
     "DocumentRecord",
@@ -148,9 +172,15 @@ __all__ = [
     "MultilingualChatResponse",
     "OCREngine",
     "OCRResult",
+    "OrchestratorResult",
+    "Order",
+    "Organization",
+    "OrganizationManager",
+    "OrganizationSettings",
     "Permission",
     "PipelineConfig",
     "PipelineError",
+    "Product",
     "PromptInjectionDetector",
     "QualityEvaluator",
     "QualityGateFailedError",
@@ -163,6 +193,7 @@ __all__ = [
     "RAGDocumentMetadata",
     "RAGKnowledgeAssistant",
     "RetryStatus",
+    "ReturnRequest",
     "Role",
     "RudraBackendApp",
     "SLAPolicy",
@@ -173,6 +204,7 @@ __all__ = [
     "SentimentResult",
     "ServiceOutageError",
     "SessionSnapshot",
+    "Shipment",
     "SimulatedClock",
     "StoredUpload",
     "SubRequestAnalysis",

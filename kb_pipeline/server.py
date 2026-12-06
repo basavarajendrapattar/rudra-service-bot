@@ -13,14 +13,21 @@ import time
 import uuid
 from collections import Counter, deque
 from dataclasses import asdict
-from datetime import datetime
+from datetime import datetime, timedelta
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
 
+from .api import (
+    dispatch_modular_get,
+    dispatch_modular_patch,
+    dispatch_modular_post,
+    normalize_api_path,
+)
 from .config import PipelineConfig
+from .db import hash_token
 from .models import (
     AccessDeniedError,
     AttachmentInput,
@@ -59,6 +66,10 @@ class EventBus:
     @staticmethod
     def _is_visible_to(event_name: str, data: dict[str, Any], auth: AuthContext | None) -> bool:
         if auth is None:
+            return False
+        auth_org = auth.org_id or auth.attributes.get("org_id", "org-store")
+        data_org = data.get("org_id") or (data.get("conversation") or {}).get("org_id")
+        if data_org is not None and data_org != auth_org:
             return False
         if auth.role != Role.CHATBOT_USER:
             return True
@@ -139,9 +150,22 @@ class RudraBackendApp:
                 ("viewer", Role.VIEWER, os.environ.get("RUDRA_VIEWER_TOKEN") or "rudra-viewer"),
                 ("customer", Role.CHATBOT_USER, os.environ.get("RUDRA_USER_TOKEN") or "rudra-user"),
             ]
-            for uid, r, tok in demo_users:
-                self.pipeline.access.register_principal(uid, r, tok)
+            now = self.pipeline.clock.now().isoformat()
+            with self.pipeline.db.transaction() as conn:
+                for org in self.pipeline.orgs.list_organizations():
+                    for uid, r, tok in demo_users:
+                        self.pipeline.access.register_principal(uid, r, tok, org_id=org.org_id)
+                        conn.execute(
+                            """
+                            INSERT OR IGNORE INTO users
+                              (org_id, user_id, role, token_digest, display_name, email, is_active, created_at)
+                            VALUES (?, ?, ?, ?, ?, '', 1, ?)
+                            """,
+                            (org.org_id, uid, r.value, hash_token(tok), uid.title(), now),
+                        )
+            for uid, _, tok in demo_users:
                 self._demo_credentials[uid] = tok
+            self.pipeline.commerce.seed_ecommerce_demo()
 
         self._ensure_bot_profile()
 
@@ -195,21 +219,70 @@ class RudraBackendApp:
         self._bot_profile_path.write_text(json.dumps(cur, indent=2), encoding="utf-8")
         return cur
 
-    def login(self, user_id: str, token: str) -> dict[str, Any]:
-        entry = self.pipeline.access._principals.get(user_id)
+    def _issue_session(
+        self,
+        *,
+        user_id: str,
+        role: Role,
+        org_id: str,
+        token: str | None = None,
+        ttl_seconds: int = 86400,
+        is_sse_ticket: bool = False,
+    ) -> tuple[str, AuthContext]:
+        session_token = secrets.token_urlsafe(32)
+        now_dt = self.pipeline.clock.now()
+        exp_dt = now_dt + timedelta(seconds=ttl_seconds)
+        sig = self.pipeline.access.sign_session(org_id=org_id, user_id=user_id, role=role)
+        candidate = AuthContext(
+            user_id=user_id,
+            role=role,
+            token=token,
+            org_id=org_id,
+            attributes={"org_id": org_id, "_session_sig": sig},
+        )
+        with self.pipeline.db.transaction() as conn:
+            conn.execute(
+                """
+                INSERT INTO sessions
+                  (session_token_hash, user_id, org_id, role, attributes_json, created_at, expires_at, is_sse_ticket, consumed)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)
+                """,
+                (
+                    hash_token(session_token),
+                    user_id,
+                    org_id,
+                    role.value,
+                    json.dumps({"org_id": org_id}),
+                    now_dt.isoformat(),
+                    exp_dt.isoformat(),
+                    1 if is_sse_ticket else 0,
+                ),
+            )
+        if not is_sse_ticket:
+            with self._lock:
+                self._sessions[session_token] = candidate
+        return session_token, candidate
+
+    def login(self, user_id: str, token: str, *, org_id: str = "org-store") -> dict[str, Any]:
+        entry = self.pipeline.access._lookup_principal(org_id, user_id)
         if entry is None:
-            raise AccessDeniedError(f"Unknown user {user_id!r}")
+            raise AccessDeniedError(f"Unknown user {user_id!r} for organization {org_id!r}")
         role, _ = entry
-        candidate = AuthContext(user_id=user_id, role=role, token=token)
+        candidate = AuthContext(
+            user_id=user_id, role=role, token=token, org_id=org_id, attributes={"org_id": org_id}
+        )
         # Verify credential via AccessController
         self.pipeline.access.authorize(candidate, Permission.QUERY)
-        session_token = secrets.token_urlsafe(32)
-        with self._lock:
-            self._sessions[session_token] = candidate
+        session_token, _ = self._issue_session(
+            user_id=user_id, role=role, org_id=org_id, token=token
+        )
+        org = self.pipeline.orgs.get_organization(org_id)
         perms = sorted(p.value for p in ROLE_PERMISSIONS[role])
         return {
             "token": session_token,
             "user_id": user_id,
+            "org_id": org_id,
+            "organization": org.to_dict() if org else None,
             "role": role.value,
             "permissions": perms,
         }
@@ -217,38 +290,102 @@ class RudraBackendApp:
     def demo_available(self) -> bool:
         return bool(self.bootstrap_demo_users and not self.pipeline.config.require_tokens)
 
-    def demo_login(self, user_id: str = "admin") -> dict[str, Any]:
+    def demo_login(self, user_id: str = "admin", *, org_id: str = "org-store") -> dict[str, Any]:
         """Issue a local quick-start session only when strict token mode is disabled."""
         if not self.demo_available():
             raise AccessDeniedError("Demo quick-start is disabled when require_tokens=True")
-        entry = self.pipeline.access._principals.get(user_id)
+        entry = self.pipeline.access._lookup_principal(org_id, user_id)
         if entry is None or user_id not in self._demo_credentials:
             user_id = next(iter(self._demo_credentials.keys()), "")
-            entry = self.pipeline.access._principals.get(user_id)
+            entry = self.pipeline.access._lookup_principal(org_id, user_id)
         if entry is None or user_id not in self._demo_credentials:
             raise AccessDeniedError("No demo principals configured")
         role, _ = entry
-        candidate = AuthContext(
-            user_id=user_id, role=role, token=self._demo_credentials[user_id]
+        session_token, _ = self._issue_session(
+            user_id=user_id,
+            role=role,
+            org_id=org_id,
+            token=self._demo_credentials[user_id],
         )
-        session_token = secrets.token_urlsafe(32)
-        with self._lock:
-            self._sessions[session_token] = candidate
+        org = self.pipeline.orgs.get_organization(org_id)
         perms = sorted(p.value for p in ROLE_PERMISSIONS[role])
         return {
             "token": session_token,
             "user_id": user_id,
+            "org_id": org_id,
+            "organization": org.to_dict() if org else None,
             "role": role.value,
             "permissions": perms,
         }
 
-    def authenticate_token(self, token: str | None) -> AuthContext | None:
+    def create_sse_ticket(self, auth: AuthContext) -> dict[str, Any]:
+        """Mint a short-lived, single-use SSE connection ticket to keep long-lived session tokens out of URLs."""
+        org_id = auth.org_id or auth.attributes.get("org_id", "org-store")
+        ticket, _ = self._issue_session(
+            user_id=auth.user_id,
+            role=auth.role,
+            org_id=org_id,
+            ttl_seconds=60,
+            is_sse_ticket=True,
+        )
+        return {"ticket": ticket, "expires_in_seconds": 60}
+
+    def authenticate_token(
+        self, token: str | None, *, allow_sse_ticket: bool = False
+    ) -> AuthContext | None:
         if not token:
             return None
         with self._lock:
-            return self._sessions.get(token)
+            cached = self._sessions.get(token)
+        if cached is not None:
+            return cached
 
-    def _serialize_conversation(self, conv, *, include_sources: bool = False) -> dict[str, Any]:
+        tok_hash = hash_token(token)
+        now_iso = self.pipeline.clock.now().isoformat()
+        with self.pipeline.db.transaction() as conn:
+            row = conn.execute(
+                """
+                SELECT user_id, org_id, role, expires_at, is_sse_ticket, consumed
+                FROM sessions
+                WHERE session_token_hash = ?
+                """,
+                (tok_hash,),
+            ).fetchone()
+            if row is None or int(row["consumed"]) != 0:
+                return None
+            if str(row["expires_at"]) <= now_iso:
+                return None
+            is_ticket = int(row["is_sse_ticket"]) == 1
+            if is_ticket and not allow_sse_ticket:
+                return None
+            if is_ticket:
+                conn.execute(
+                    "UPDATE sessions SET consumed = 1 WHERE session_token_hash = ?",
+                    (tok_hash,),
+                )
+        role_obj = Role(row["role"])
+        org_id = str(row["org_id"])
+        user_id = str(row["user_id"])
+        sig = self.pipeline.access.sign_session(org_id=org_id, user_id=user_id, role=role_obj)
+        ctx = AuthContext(
+            user_id=user_id,
+            role=role_obj,
+            token=None,
+            org_id=org_id,
+            attributes={"org_id": org_id, "_session_sig": sig},
+        )
+        if not is_ticket:
+            with self._lock:
+                self._sessions[token] = ctx
+        return ctx
+
+    def _serialize_conversation(
+        self,
+        conv,
+        *,
+        include_sources: bool = False,
+        mask_internal_notes: bool = False,
+    ) -> dict[str, Any]:
         data = asdict(conv)
         last_turn = conv.turns[-1] if conv.turns else None
         data["last_message_preview"] = last_turn["text"][:140] if last_turn else ""
@@ -258,6 +395,16 @@ class RudraBackendApp:
             if conv.resolved
             else ("escalated" if conv.escalated else "active")
         )
+        ops = self.pipeline.get_conversation_ops(conv.conversation_id)
+        data["assigned_agent_id"] = ops["assigned_agent_id"]
+        data["ai_paused"] = ops["ai_paused"]
+        data["ops_status"] = ops["status"] if not conv.resolved else "resolved"
+        data["org_id"] = ops["org_id"]
+        if not mask_internal_notes:
+            data["internal_notes"] = ops["internal_notes"]
+            data["resolution_history"] = ops["resolution_history"]
+        else:
+            data["internal_notes"] = []
         if include_sources:
             all_escs = [
                 asdict(e)
@@ -474,8 +621,12 @@ class RudraBackendApp:
         page = max(1, int(params.get("page", ["1"])[0]))
         page_size = max(1, min(100, int(params.get("page_size", ["25"])[0])))
 
+        auth_org = auth.org_id or auth.attributes.get("org_id", "org-store")
         filtered = []
         for c in convs:
+            ops = self.pipeline.get_conversation_ops(c.conversation_id)
+            if ops["org_id"] != auth_org:
+                continue
             if auth.role == Role.CHATBOT_USER and c.customer_id != auth.user_id:
                 continue
             c_status = "resolved" if c.resolved else ("escalated" if c.escalated else "active")
@@ -505,7 +656,11 @@ class RudraBackendApp:
                 ).lower()
                 if q not in haystack:
                     continue
-            filtered.append(self._serialize_conversation(c))
+            filtered.append(
+                self._serialize_conversation(
+                    c, mask_internal_notes=(auth.role == Role.CHATBOT_USER)
+                )
+            )
 
         total = len(filtered)
         total_pages = max(1, (total + page_size - 1) // page_size)
@@ -525,6 +680,7 @@ class RudraBackendApp:
         message = str(body.get("message", "")).strip()
         if not message:
             raise ValueError("message is required")
+        org_id = auth.org_id or auth.attributes.get("org_id", "org-store")
         conv_id = str(body.get("conversation_id") or f"conv-{uuid.uuid4().hex[:8]}")
         customer_id = (
             auth.user_id
@@ -534,6 +690,34 @@ class RudraBackendApp:
         existing = self.pipeline.sentiment_engine.get_conversation(conv_id)
         if existing is not None and auth.role == Role.CHATBOT_USER and existing.customer_id != auth.user_id:
             raise AccessDeniedError("Cannot post to another customer's conversation")
+
+        conv_ops = self.pipeline.get_conversation_ops(conv_id, org_id=org_id)
+        # If an agent took over this thread (AI paused), forward customer message cleanly to the agent without AI reply
+        if conv_ops["ai_paused"] and existing is not None and not existing.resolved:
+            now_iso = self.pipeline.clock.now().isoformat()
+            convs = self.pipeline.sentiment_engine._load_json(
+                self.pipeline.sentiment_engine._conversations_path, {}
+            )
+            if conv_id in convs:
+                convs[conv_id].setdefault("turns", []).append(
+                    {"sender": "customer", "text": message, "timestamp": now_iso}
+                )
+                convs[conv_id]["updated_at"] = now_iso
+                self.pipeline.sentiment_engine._save_json(
+                    self.pipeline.sentiment_engine._conversations_path, convs
+                )
+            conv_after = self.pipeline.sentiment_engine.get_conversation(conv_id)
+            conv_payload = self._serialize_conversation(
+                conv_after,
+                include_sources=(auth.role != Role.CHATBOT_USER),
+                mask_internal_notes=(auth.role == Role.CHATBOT_USER),
+            )
+            self.events.publish("conversation_updated", {**conv_payload, "org_id": org_id})
+            return {
+                "conversation": conv_payload,
+                "ai_paused": True,
+                "outcome": {"escalated": conv_after.escalated, "queue_type": "human_assigned"},
+            }
 
         profile = self._ensure_bot_profile()
         use_rag = bool(
@@ -546,6 +730,7 @@ class RudraBackendApp:
         self.events.publish(
             "ai_typing",
             {
+                "org_id": org_id,
                 "conversation_id": conv_id,
                 "customer_id": customer_id,
                 "typing": True,
@@ -553,23 +738,43 @@ class RudraBackendApp:
             },
         )
 
-        # Run multilingual NLU + session lifecycle first so non-English queries,
-        # clarifications, corrections, and 24h restored summaries flow directly into the reply.
+        # Run multilingual NLU + session lifecycle first
         ml_resp = self.pipeline.chat_multilingual(
             customer_id=customer_id,
             message=message,
             auth=auth,
             use_rag=use_rag,
         )
-        precomputed_core: str | None = None
+
+        # Run enterprise AI orchestrator (catalog, orders, shipments, returns, tickets, human handoff)
+        orch_res = None
         if (
-            ml_resp.primary_language != "en"
+            ml_resp.primary_language == "en"
+            and ml_resp.intent not in ("greeting", "thanks")
+            and not ml_resp.corrected_fields
+            and ml_resp.restored_summary is None
+        ):
+            orch_res = self.pipeline.ai.handle_customer_turn(
+                auth=auth,
+                message=message,
+                customer_id=customer_id,
+                conversation_id=conv_id,
+                known_order_ids=conv_ops.get("order_ids"),
+            )
+
+        precomputed_core: str | None = None
+        if orch_res is not None and orch_res.handled_by_tool:
+            precomputed_core = orch_res.reply_text
+        elif (
+            ml_resp.intent in ("greeting", "thanks")
+            or ml_resp.primary_language != "en"
             or ml_resp.needs_clarification
             or ml_resp.restored_summary is not None
             or bool(ml_resp.corrected_fields)
         ):
             precomputed_core = ml_resp.answer
 
+        t_ai = time.perf_counter()
         outcome = self.pipeline.chat_with_sentiment(
             conversation_id=conv_id,
             customer_id=customer_id,
@@ -580,6 +785,40 @@ class RudraBackendApp:
             product=body.get("product"),
             resolved=bool(body.get("resolved", False)),
             precomputed_policy_core=precomputed_core,
+        )
+        total_lat_ms = (time.perf_counter() - t_ai) * 1000.0 + (
+            orch_res.latency_ms if orch_res else 0.0
+        )
+
+        if orch_res is not None and orch_res.requires_human_handoff and not outcome.escalated:
+            self.pipeline.sentiment_engine.manual_escalate(
+                conversation_id=conv_id,
+                actor="rudra-ai",
+                reason="Customer requested human specialist or policy review required",
+            )
+
+        self.pipeline._upsert_conversation_ops(
+            conversation_id=conv_id,
+            org_id=org_id,
+            customer_id=customer_id,
+            order_ids=(orch_res.order_ids_mentioned if orch_res else []),
+            status="escalated" if (outcome.escalated or (orch_res and orch_res.requires_human_handoff)) else "active",
+        )
+        llm_gen = getattr(self.pipeline.rag, "llm_generator", None)
+        llm_active = bool(llm_gen and getattr(llm_gen, "enabled", False))
+        self.pipeline.ai.record_telemetry(
+            org_id=org_id,
+            conversation_id=conv_id,
+            intent=(orch_res.intent if orch_res else ml_resp.intent or "faq"),
+            provider=(getattr(llm_gen, "provider", "local") if llm_active else "local"),
+            model=(getattr(llm_gen, "model", "bm25-hybrid") if llm_active else "bm25-hybrid"),
+            prompt_text=message,
+            reply_text=outcome.adjusted_response,
+            latency_ms=total_lat_ms,
+            confidence=(orch_res.confidence if (orch_res and orch_res.handled_by_tool) else ml_resp.intent_confidence),
+            used_rag=use_rag,
+            tools_called=(orch_res.tools_called if orch_res else []),
+            error=(orch_res.error if orch_res else ""),
         )
 
         # Stream the AI reply over SSE in real word chunks
@@ -593,6 +832,7 @@ class RudraBackendApp:
             self.events.publish(
                 "ai_stream_chunk",
                 {
+                    "org_id": org_id,
                     "conversation_id": conv_id,
                     "customer_id": customer_id,
                     "message_id": stream_id,
@@ -604,19 +844,25 @@ class RudraBackendApp:
 
         self.events.publish(
             "ai_typing",
-            {"conversation_id": conv_id, "customer_id": customer_id, "typing": False},
+            {"org_id": org_id, "conversation_id": conv_id, "customer_id": customer_id, "typing": False},
         )
 
         conv = self.pipeline.sentiment_engine.get_conversation(conv_id)
-        conv_payload = self._serialize_conversation(conv, include_sources=True)
+        conv_payload = self._serialize_conversation(
+            conv,
+            include_sources=True,
+            mask_internal_notes=(auth.role == Role.CHATBOT_USER),
+        )
         conv_payload["multilingual"] = asdict(ml_resp)
+        conv_payload["tool_cards"] = orch_res.tool_cards if orch_res else []
         self.events.publish("conversation_updated", conv_payload)
 
         if outcome.escalated and outcome.escalation is not None:
-            self.events.publish("escalation_triggered", asdict(outcome.escalation))
+            self.events.publish("escalation_triggered", {**asdict(outcome.escalation), "org_id": org_id})
 
         return {
             "conversation": conv_payload,
+            "tool_cards": orch_res.tool_cards if orch_res else [],
             "outcome": {
                 "sentiment": asdict(outcome.sentiment),
                 "escalated": outcome.escalated,
@@ -822,14 +1068,21 @@ def create_http_server(
             raw = self.rfile.read(length)
             return json.loads(raw.decode("utf-8"))
 
-        def _extract_auth(self, query_params: dict[str, list[str]]) -> AuthContext | None:
+        def _extract_auth(
+            self,
+            query_params: dict[str, list[str]],
+            *,
+            allow_sse_ticket: bool = False,
+        ) -> AuthContext | None:
             auth_hdr = self.headers.get("Authorization", "")
             token: str | None = None
             if auth_hdr.startswith("Bearer "):
                 token = auth_hdr[7:].strip()
+            elif allow_sse_ticket and "ticket" in query_params:
+                token = query_params["ticket"][0]
             elif "token" in query_params:
                 token = query_params["token"][0]
-            return app.authenticate_token(token)
+            return app.authenticate_token(token, allow_sse_ticket=allow_sse_ticket)
 
         def _serve_static(self, req_path: str) -> None:
             rel = "index.html" if req_path in ("/", "") else req_path.lstrip("/")
@@ -852,7 +1105,7 @@ def create_http_server(
             self.wfile.write(data)
 
         def _handle_sse(self, query_params: dict[str, list[str]]) -> None:
-            auth = self._extract_auth(query_params)
+            auth = self._extract_auth(query_params, allow_sse_ticket=True)
             if auth is None:
                 self._send_json(401, {"error": "Authentication required"})
                 return
@@ -894,7 +1147,7 @@ def create_http_server(
 
         def do_GET(self) -> None:
             parsed = urlparse(self.path)
-            path = parsed.path
+            path = normalize_api_path(parsed.path)
             params = parse_qs(parsed.query)
 
             if not path.startswith("/api/"):
@@ -920,10 +1173,14 @@ def create_http_server(
 
             try:
                 if path == "/api/auth/me":
+                    org_id = auth.org_id or auth.attributes.get("org_id", "org-store")
+                    org = app.pipeline.orgs.get_organization(org_id)
                     self._send_json(
                         200,
                         {
                             "user_id": auth.user_id,
+                            "org_id": org_id,
+                            "organization": org.to_dict() if org else None,
                             "role": auth.role.value,
                             "permissions": sorted(p.value for p in ROLE_PERMISSIONS[auth.role]),
                         },
@@ -999,6 +1256,9 @@ def create_http_server(
                 elif path.startswith("/api/conversations/"):
                     cid = unquote(path.split("/api/conversations/", 1)[1])
                     conv = app.pipeline.sentiment_engine.get_conversation(cid)
+                    auth_org = auth.org_id or auth.attributes.get("org_id", "org-store")
+                    if conv is not None and app.pipeline.get_conversation_ops(cid)["org_id"] != auth_org:
+                        raise AccessDeniedError("Cross-tenant conversation access denied")
                     if auth.role == Role.CHATBOT_USER:
                         app.pipeline._authorize(auth, Permission.QUERY)
                         if conv is None or conv.customer_id != auth.user_id:
@@ -1008,15 +1268,24 @@ def create_http_server(
                     if conv is None:
                         self._send_json(404, {"error": f"Unknown conversation {cid!r}"})
                         return
-                    self._send_json(200, app._serialize_conversation(conv, include_sources=(auth.role != Role.CHATBOT_USER)))
+                    self._send_json(200, app._serialize_conversation(conv, include_sources=(auth.role != Role.CHATBOT_USER), mask_internal_notes=(auth.role == Role.CHATBOT_USER)))
                 elif path == "/api/kb/documents":
                     q = params.get("q", [""])[0]
                     self._send_json(200, app.get_kb_overview(auth, query=q))
                 elif path == "/api/kb/versions":
                     self._send_json(200, [v.to_dict() for v in app.pipeline.list_versions(auth)])
                 elif path == "/api/tickets":
-                    app.pipeline._authorize(auth, Permission.VIEW_METRICS)
-                    self._send_json(200, [asdict(t) for t in app.pipeline.list_tickets(auth)])
+                    if auth.role == Role.CHATBOT_USER:
+                        app.pipeline._authorize(auth, Permission.QUERY)
+                        mine = [
+                            asdict(t)
+                            for t in app.pipeline.tickets.list_tickets()
+                            if t.customer_id == auth.user_id
+                        ]
+                        self._send_json(200, mine)
+                    else:
+                        app.pipeline._authorize(auth, Permission.VIEW_METRICS)
+                        self._send_json(200, [asdict(t) for t in app.pipeline.list_tickets(auth)])
                 elif path == "/api/agents":
                     app.pipeline._authorize(auth, Permission.VIEW_METRICS)
                     self._send_json(200, [asdict(a) for a in app.pipeline.tickets.list_agents()])
@@ -1069,13 +1338,36 @@ def create_http_server(
                     self._send_json(200, app.pipeline.get_status(auth))
                 elif path == "/api/users":
                     app.pipeline._authorize(auth, Permission.CONFIGURE)
-                    users = [
-                        {"user_id": uid, "role": r.value}
-                        for uid, (r, _) in sorted(app.pipeline.access._principals.items())
-                    ]
-                    self._send_json(200, users)
+                    org_id = auth.org_id or "org-store"
+                    db_users = app.pipeline.db.query_all(
+                        "SELECT user_id, role, org_id, display_name, email, is_active FROM users WHERE org_id = ? ORDER BY user_id ASC",
+                        (org_id,),
+                    )
+                    if db_users:
+                        self._send_json(200, db_users)
+                    else:
+                        users = [
+                            {"user_id": uid, "role": r.value, "org_id": org_id}
+                            for (uorg, uid), (r, _) in sorted(app.pipeline.access._principals_by_org.items())
+                            if uorg == org_id
+                        ]
+                        self._send_json(200, users)
+                elif path in ("/api/orgs", "/api/v1/orgs"):
+                    org_id = auth.org_id or "org-store"
+                    if auth.role == Role.ADMIN:
+                        self._send_json(
+                            200,
+                            [o.to_dict() for o in app.pipeline.orgs.list_organizations()],
+                        )
+                    else:
+                        org = app.pipeline.orgs.get_organization(org_id)
+                        self._send_json(200, [org.to_dict()] if org else [])
                 else:
-                    self._send_json(404, {"error": f"Unknown endpoint {path}"})
+                    mod_res = dispatch_modular_get(app, auth, path, params)
+                    if mod_res is not None:
+                        self._send_json(mod_res[0], mod_res[1])
+                    else:
+                        self._send_json(404, {"error": f"Unknown endpoint {path}"})
             except PayloadTooLargeError as exc:
                 self._send_json(413, {"error": str(exc)})
             except AccessDeniedError as exc:
@@ -1087,15 +1379,19 @@ def create_http_server(
 
         def do_POST(self) -> None:
             parsed = urlparse(self.path)
-            path = parsed.path
+            path = normalize_api_path(parsed.path)
             params = parse_qs(parsed.query)
 
-            if path == "/api/auth/login":
+            if path in ("/api/auth/login", "/api/v1/auth/login"):
                 if not self._check_rate_limit("auth_login", limit=30):
                     return
                 try:
                     body = self._read_json()
-                    res = app.login(str(body.get("user_id", "")), str(body.get("token", "")))
+                    res = app.login(
+                        str(body.get("user_id", "")),
+                        str(body.get("token", "")),
+                        org_id=str(body.get("org_id", "org-store")),
+                    )
                     self._send_json(200, res)
                 except AccessDeniedError as exc:
                     self._send_json(401, {"error": str(exc)})
@@ -1103,10 +1399,13 @@ def create_http_server(
                     self._send_json(400, {"error": str(exc)})
                 return
 
-            if path == "/api/auth/demo":
+            if path in ("/api/auth/demo", "/api/v1/auth/demo"):
                 try:
                     body = self._read_json()
-                    res = app.demo_login(str(body.get("user_id", "operator")))
+                    res = app.demo_login(
+                        str(body.get("user_id", "operator")),
+                        org_id=str(body.get("org_id", "org-store")),
+                    )
                     self._send_json(200, res)
                 except AccessDeniedError as exc:
                     self._send_json(403, {"error": str(exc)})
@@ -1121,7 +1420,32 @@ def create_http_server(
 
             try:
                 body = self._read_json()
-                if path == "/api/conversations":
+                if path in ("/api/auth/sse-ticket", "/api/v1/auth/sse-ticket"):
+                    self._send_json(200, app.create_sse_ticket(auth))
+                elif path in ("/api/orgs", "/api/v1/orgs"):
+                    app.pipeline._authorize(auth, Permission.MANAGE_ORGS)
+                    created = app.pipeline.orgs.create_organization(
+                        org_id=body.get("org_id"),
+                        name=str(body["name"]),
+                        slug=body.get("slug"),
+                        industry=str(body.get("industry", "ecommerce")),
+                        settings=body.get("settings"),
+                        branding=body.get("branding"),
+                    )
+                    if app.bootstrap_demo_users:
+                        now_iso = app.pipeline.clock.now().isoformat()
+                        with app.pipeline.db.transaction() as conn:
+                            for uid, tok in app._demo_credentials.items():
+                                r = Role.CHATBOT_USER if uid == "customer" else Role(
+                                    "admin" if uid == "admin" else ("operator" if uid == "operator" else ("editor" if uid == "editor" else "viewer"))
+                                )
+                                app.pipeline.access.register_principal(uid, r, tok, org_id=created.org_id)
+                                conn.execute(
+                                    "INSERT OR IGNORE INTO users (org_id, user_id, role, token_digest, display_name, email, is_active, created_at) VALUES (?, ?, ?, ?, ?, '', 1, ?)",
+                                    (created.org_id, uid, r.value, hash_token(tok), uid.title(), now_iso),
+                                )
+                    self._send_json(201, created.to_dict())
+                elif path == "/api/conversations":
                     if not self._check_rate_limit("chat", limit=180):
                         return
                     self._send_json(200, app.post_customer_message(auth, body))
@@ -1289,10 +1613,17 @@ def create_http_server(
                         user_id=str(body["user_id"]),
                         role=Role(body["role"]),
                         token=str(body["token"]),
+                        org_id=body.get("org_id") or auth.org_id,
+                        display_name=str(body.get("display_name", "")),
+                        email=str(body.get("email", "")),
                     )
-                    self._send_json(200, {"status": "registered", "user_id": body["user_id"]})
+                    self._send_json(200, {"status": "registered", "user_id": body["user_id"], "org_id": body.get("org_id") or auth.org_id})
                 else:
-                    self._send_json(404, {"error": f"Unknown endpoint {path}"})
+                    mod_res = dispatch_modular_post(app, auth, path, body)
+                    if mod_res is not None:
+                        self._send_json(mod_res[0], mod_res[1])
+                    else:
+                        self._send_json(404, {"error": f"Unknown endpoint {path}"})
             except PayloadTooLargeError as exc:
                 self._send_json(413, {"error": str(exc)})
             except AccessDeniedError as exc:
@@ -1306,7 +1637,7 @@ def create_http_server(
 
         def do_PATCH(self) -> None:
             parsed = urlparse(self.path)
-            path = parsed.path
+            path = normalize_api_path(parsed.path)
             params = parse_qs(parsed.query)
             auth = self._extract_auth(params)
             if auth is None:
@@ -1377,17 +1708,21 @@ def create_http_server(
                         )
                     self._send_json(200, {"status": "updated"})
                 else:
-                    self._send_json(404, {"error": f"Unknown endpoint {path}"})
+                    mod_res = dispatch_modular_patch(app, auth, path, body)
+                    if mod_res is not None:
+                        self._send_json(mod_res[0], mod_res[1])
+                    else:
+                        self._send_json(404, {"error": f"Unknown endpoint {path}"})
             except PayloadTooLargeError as exc:
                 self._send_json(413, {"error": str(exc)})
             except AccessDeniedError as exc:
                 self._send_json(403, {"error": str(exc)})
-            except (PipelineError, ValueError) as exc:
+            except (PipelineError, ValueError, KeyError) as exc:
                 self._send_json(400, {"error": str(exc)})
 
         def do_DELETE(self) -> None:
             parsed = urlparse(self.path)
-            path = parsed.path
+            path = normalize_api_path(parsed.path)
             params = parse_qs(parsed.query)
             auth = self._extract_auth(params)
             if auth is None:

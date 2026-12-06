@@ -77,11 +77,21 @@ class TrainingDatasetIntegrationTests(unittest.TestCase):
             ("difference between Business Analyst and Data Analyst", "business"),
             ("who are you", "Nullclass"),
             ("tell me about lifetime access", "Yes"),
+            ("hi", "Nullclass"),
+            ("hello", "Nullclass"),
+            ("thank you", "welcome"),
         ]:
             res = self.app.post_customer_message(self.cust, {"message": natural_q})
             reply = res["conversation"]["turns"][-1]["text"]
             self.assertNotIn("determine the language", reply)
             self.assertIn(expected_sub.lower(), reply.lower(), msg=f"Failed: {natural_q!r}")
+
+        # Verify greeting doesn't double-prefix "Thank you for reaching out!" before "You're welcome!"
+        thx_res = self.app.post_customer_message(self.cust, {"message": "thank you"})
+        self.assertTrue(
+            thx_res["conversation"]["turns"][-1]["text"].startswith("You're welcome"),
+            msg=f"Unexpected thank-you reply: {thx_res['conversation']['turns'][-1]['text']!r}",
+        )
 
     def test_gemini_query_understanding_vision_ocr_and_config_masking(self) -> None:
         from kb_pipeline import AttachmentKind, BuiltinOCREngine, OptionalHTTPLLMGenerator, encode_png_grayscale
@@ -102,7 +112,7 @@ class TrainingDatasetIntegrationTests(unittest.TestCase):
             enabled = True
 
             def understand_query(self, query: str, language: str = "en") -> str | None:
-                if "apple machine" in query.lower():
+                if "apple machine" in query.lower() or "cupertino" in query.lower():
                     return "How can I use PowerBI on my Mac system?"
                 return None
 
@@ -114,7 +124,10 @@ class TrainingDatasetIntegrationTests(unittest.TestCase):
 
         stub = _GeminiStub()
         self.pipeline.rag.llm_generator = stub
-        ans = self.pipeline.ask_rag("Can I install bi software on my apple machine?", auth=self.cust)
+        ans = self.pipeline.ask_rag(
+            "My Cupertino M3 notebook blocks the x86 installer, any workaround?",
+            auth=self.cust,
+        )
         self.assertEqual(ans.status, "answered")
         self.assertIn("VirtualBox", ans.answer)
 

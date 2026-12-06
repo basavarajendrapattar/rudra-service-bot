@@ -26,4 +26,9 @@ kb_data/versions/
 kb_data/uploads/
 kb_data/quarantine/
 kb_data/queue/
+kb_data/orgs/*/state/
+kb_data/orgs/*/versions/
+kb_data/orgs/*/uploads/
+kb_data/orgs/*/quarantine/
+kb_data/orgs/*/queue/
 *.log

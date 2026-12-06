@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Rudra — The Service Bot</title>
+  <title>Rudra — Enterprise AI Customer Service Platform</title>
   <script>
     (function () {
       try {
@@ -17,7 +17,7 @@
 </head>
 <body>
   <div id="app" class="app-shell">
-    <!-- Persistent Dark Sidebar -->
+    <!-- Persistent Enterprise Navigation Sidebar -->
     <aside id="sidebar" class="sidebar" aria-label="Primary Navigation">
       <div class="sidebar-brand">
         <div class="brand-mark" aria-hidden="true">
@@ -28,8 +28,8 @@
           </svg>
         </div>
         <div class="brand-text">
-          <span class="brand-name">Rudra</span>
-          <span class="brand-sub">The Service Bot</span>
+          <span class="brand-name" id="brand-name-label">Rudra</span>
+          <span class="brand-sub" id="brand-org-label">ApexShop Commerce</span>
         </div>
         <button id="mobile-close-btn" class="icon-btn mobile-only" type="button" aria-label="Close navigation">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg>
@@ -52,7 +52,7 @@
         <div id="recent-chats-label" class="sidebar-section-label">Recent Chats</div>
         <div id="sidebar-recent-chats" class="recent-chats-list"></div>
 
-        <div id="ops-section-label" class="sidebar-section-label hidden">Operations &amp; Admin</div>
+        <div id="ops-section-label" class="sidebar-section-label hidden">Operations</div>
         <button class="nav-item hidden" data-view="overview" type="button">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg>
           <span>Overview</span>
@@ -62,25 +62,39 @@
           <span>Live Conversations</span>
           <span id="nav-live-badge" class="nav-badge hidden">0</span>
         </button>
+        <button class="nav-item hidden" data-view="customers" type="button">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+          <span>Customers &amp; Orders</span>
+        </button>
+        <button class="nav-item hidden" data-view="tickets" type="button">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M2 9a3 3 0 0 1 0 6v2a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-2a3 3 0 0 1 0-6V7a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2Z"/><path d="M13 5v2"/><path d="M13 17v2"/><path d="M13 11v2"/></svg>
+          <span>Tickets &amp; SLAs</span>
+        </button>
         <button class="nav-item hidden" data-view="history" type="button">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 15"/></svg>
           <span>Conversation History</span>
         </button>
+        <button class="nav-item hidden" data-view="analytics" type="button">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+          <span>Analytics &amp; Reports</span>
+        </button>
+
+        <div id="platform-section-label" class="sidebar-section-label hidden">Platform &amp; AI</div>
         <button class="nav-item hidden" data-view="kb" type="button">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
           <span>Knowledge Base</span>
         </button>
-        <button class="nav-item hidden" data-view="analytics" type="button">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
-          <span>AI Analytics</span>
+        <button class="nav-item hidden" data-view="ai_admin" type="button">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 2a4 4 0 0 1 4 4v2h2a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2V6a4 4 0 0 1 4-4z"/><circle cx="9.5" cy="13.5" r="1"/><circle cx="14.5" cy="13.5" r="1"/></svg>
+          <span>AI &amp; Prompts</span>
         </button>
         <button class="nav-item hidden" data-view="config" type="button">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 2a4 4 0 0 1 4 4v2h2a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2V6a4 4 0 0 1 4-4z"/><circle cx="9.5" cy="13.5" r="1"/><circle cx="14.5" cy="13.5" r="1"/></svg>
-          <span>Bot Configuration</span>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 21h18"/><path d="M5 21V7l8-4v18"/><path d="M19 21V11l-6-4"/><path d="M9 9v.01"/><path d="M9 12v.01"/><path d="M9 15v.01"/><path d="M9 18v.01"/></svg>
+          <span>Orgs &amp; Policy Config</span>
         </button>
         <button class="nav-item hidden" data-view="settings" type="button">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.77 1.02 1.41 1.09H21a2 2 0 0 1 0 4h-.09c-.64.07-1.15.49-1.51 1z"/></svg>
-          <span>Settings</span>
+          <span>Security &amp; Access</span>
         </button>
       </nav>
 
@@ -90,12 +104,12 @@
           <span id="sse-label">Connecting...</span>
         </div>
         <div class="user-card" id="user-card">
-          <div class="user-avatar" id="user-avatar">OP</div>
+          <div class="user-avatar" id="user-avatar">CU</div>
           <div class="user-meta">
             <div class="user-name" id="user-name">Not signed in</div>
             <div class="user-role" id="user-role">Authentication required</div>
           </div>
-          <button class="btn-ghost-sm" id="switch-user-btn" type="button" title="Switch account">Switch</button>
+          <button class="btn-ghost-sm" id="switch-user-btn" type="button" title="Switch account or tenant">Switch</button>
         </div>
       </div>
     </aside>
@@ -108,8 +122,8 @@
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
           </button>
           <div>
-            <h1 class="page-title" id="page-title">Overview</h1>
-            <p class="page-subtitle" id="page-subtitle">Real-time operational metrics and system health</p>
+            <h1 class="page-title" id="page-title">Ask Rudra</h1>
+            <p class="page-subtitle" id="page-subtitle">Real-time customer support, order tracking, returns &amp; product help</p>
           </div>
         </div>
         <div class="topbar-actions" id="topbar-actions">
@@ -118,6 +132,7 @@
             <svg id="theme-icon-sun" class="hidden" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
             <span id="theme-label">Dark</span>
           </button>
+          <span class="pill pill-neutral" id="org-scope-pill">org-store</span>
           <span class="pill pill-accent" id="role-view-pill">Customer Portal</span>
           <span class="pill pill-neutral hidden" id="kb-version-pill">KB: --</span>
           <button class="btn btn-secondary btn-sm hidden" id="refresh-btn" type="button">
@@ -129,7 +144,7 @@
       </header>
 
       <main class="workspace-body" id="workspace-body">
-        <!-- Views rendered dynamically by app.js -->
+        <!-- Views rendered dynamically by ES modules -->
       </main>
     </div>
   </div>
@@ -140,10 +155,17 @@
       <div class="modal-header">
         <div>
           <h2 id="auth-modal-title" class="modal-title">Sign in to Rudra</h2>
-          <p class="modal-desc">Authenticate with a registered RBAC principal to access live operations.</p>
+          <p class="modal-desc">Select an organization tenant and authenticate with an RBAC principal.</p>
         </div>
       </div>
       <form id="auth-form" class="form-stack">
+        <div class="field">
+          <label for="auth-org-id">Organization / Tenant</label>
+          <select id="auth-org-id">
+            <option value="org-store">ApexShop Commerce (E-Commerce)</option>
+            <option value="org-nullclass">Nullclass E-Learning (EdTech)</option>
+          </select>
+        </div>
         <div class="field">
           <label for="auth-user-id">User ID</label>
           <input id="auth-user-id" type="text" value="admin" required autocomplete="username" />
@@ -154,11 +176,11 @@
         </div>
         <div class="quick-roles">
           <span class="muted-xs">Switch workspace by role:</span>
-          <button type="button" class="chip-btn" data-demo-user="customer" data-demo-token="rudra-user">customer (Chat Only)</button>
+          <button type="button" class="chip-btn" data-demo-user="customer" data-demo-token="rudra-user">customer (Shopper Portal)</button>
           <button type="button" class="chip-btn" data-demo-user="viewer" data-demo-token="rudra-viewer">viewer (Analyst)</button>
           <button type="button" class="chip-btn" data-demo-user="editor" data-demo-token="rudra-editor">editor (KB Docs)</button>
-          <button type="button" class="chip-btn" data-demo-user="operator" data-demo-token="rudra-ops">operator (Support)</button>
-          <button type="button" class="chip-btn" data-demo-user="admin" data-demo-token="rudra-admin">admin (All Access)</button>
+          <button type="button" class="chip-btn" data-demo-user="operator" data-demo-token="rudra-ops">operator (Support Desk)</button>
+          <button type="button" class="chip-btn" data-demo-user="admin" data-demo-token="rudra-admin">admin (Platform Admin)</button>
         </div>
         <div id="auth-error" class="inline-error hidden"></div>
         <div class="modal-actions">

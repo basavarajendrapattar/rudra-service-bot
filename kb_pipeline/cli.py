@@ -126,17 +126,26 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "seed-demo":
         import shutil
 
-        sample_docs = Path(__file__).resolve().parent.parent / "samples" / "knowledge_base"
+        sample_ecom = Path(__file__).resolve().parent.parent / "samples" / "ecommerce_kb"
+        sample_nullclass = Path(__file__).resolve().parent.parent / "samples" / "knowledge_base"
         config.source_dir.mkdir(parents=True, exist_ok=True)
         copied = []
-        if sample_docs.exists():
-            for fp in sorted(sample_docs.iterdir()):
+        src_primary = sample_ecom if sample_ecom.exists() else sample_nullclass
+        if src_primary.exists():
+            for fp in sorted(src_primary.iterdir()):
                 if fp.is_file():
                     dest = config.source_dir / fp.name
                     if not dest.exists():
                         shutil.copy2(fp, dest)
                         copied.append(fp.name)
+        nullclass_dir = config.workspace_dir / "orgs" / "org-nullclass" / "source_docs"
+        nullclass_dir.mkdir(parents=True, exist_ok=True)
+        if sample_nullclass.exists():
+            for fp in sorted(sample_nullclass.iterdir()):
+                if fp.is_file() and not (nullclass_dir / fp.name).exists():
+                    shutil.copy2(fp, nullclass_dir / fp.name)
         pipeline = KnowledgeBasePipeline(config=config, eval_cases=eval_cases)
+        pipeline.commerce.seed_ecommerce_demo()
         auth = AuthContext(user_id=args.user, role=Role(args.role), token=args.token)
         out = pipeline.run_update(auth)
         print(json.dumps({"copied_samples": copied, "update_status": out.status}, indent=2))
@@ -147,12 +156,20 @@ def main(argv: Sequence[str] | None = None) -> int:
         from .server import serve_forever
 
         if getattr(args, "seed", False):
-            sample_docs = Path(__file__).resolve().parent.parent / "samples" / "knowledge_base"
+            sample_ecom = Path(__file__).resolve().parent.parent / "samples" / "ecommerce_kb"
+            sample_nullclass = Path(__file__).resolve().parent.parent / "samples" / "knowledge_base"
             config.source_dir.mkdir(parents=True, exist_ok=True)
-            if sample_docs.exists():
-                for fp in sorted(sample_docs.iterdir()):
+            src_primary = sample_ecom if sample_ecom.exists() else sample_nullclass
+            if src_primary.exists():
+                for fp in sorted(src_primary.iterdir()):
                     if fp.is_file() and not (config.source_dir / fp.name).exists():
                         shutil.copy2(fp, config.source_dir / fp.name)
+            nullclass_dir = config.workspace_dir / "orgs" / "org-nullclass" / "source_docs"
+            nullclass_dir.mkdir(parents=True, exist_ok=True)
+            if sample_nullclass.exists():
+                for fp in sorted(sample_nullclass.iterdir()):
+                    if fp.is_file() and not (nullclass_dir / fp.name).exists():
+                        shutil.copy2(fp, nullclass_dir / fp.name)
 
         serve_forever(config, host=args.host, port=args.port, eval_cases=eval_cases)
         return 0

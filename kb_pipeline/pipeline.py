@@ -3,12 +3,18 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import os
+import secrets
 from typing import Any
 
+from .ai_orchestrator import AIOrchestrator
 from .chatbot import ChatbotRuntime
 from .clock import Clock, SystemClock
+from .commerce import CommerceService
 from .config import PipelineConfig
+from .db import Database, decode_json_field, hash_token
 from .ingestion import DocumentIngestor
+from .orgs import DEFAULT_ECOMMERCE_ORG_ID, OrganizationManager
 from .llm import LLMGenerator, OptionalHTTPLLMGenerator
 from .models import (
     AccessDeniedError,
@@ -121,7 +127,26 @@ class KnowledgeBasePipeline:
         effective_llm = llm_generator or OptionalHTTPLLMGenerator.from_env()
         self.ocr_engine: OCREngine = ocr_engine or BuiltinOCREngine(llm_generator=effective_llm)
 
-        self.access = AccessController(require_tokens=config.require_tokens)
+        config.state_dir.mkdir(parents=True, exist_ok=True)
+        secret_path = config.state_dir / ".session_secret"
+        if secret_path.exists():
+            session_secret = secret_path.read_text(encoding="utf-8").strip()
+        else:
+            session_secret = secrets.token_hex(32)
+            secret_path.write_text(session_secret, encoding="utf-8")
+            try:
+                os.chmod(secret_path, 0o600)
+            except OSError:
+                pass
+
+        self.access = AccessController(
+            require_tokens=config.require_tokens,
+            session_secret=session_secret,
+        )
+        self.db = Database(config.state_dir / "rudra.db")
+        self.orgs = OrganizationManager(self.db, config.workspace_dir, self.clock)
+        self.commerce = CommerceService(self.db, self.orgs, self.clock)
+        self._hydrate_principals_from_db()
         self.injection_detector = PromptInjectionDetector()
         self.masker = SensitiveDataMasker()
         self.metrics = MetricsCollector(self.clock)
@@ -206,6 +231,19 @@ class KnowledgeBasePipeline:
             masker=self.masker,
             kb_answer_fn=self._multilingual_kb_lookup,
         )
+        self.ai = AIOrchestrator(
+            db=self.db,
+            orgs=self.orgs,
+            commerce=self.commerce,
+            clock=self.clock,
+            masker=self.masker,
+            rag_assistant=self.rag,
+            ticket_manager=self.tickets,
+        )
+
+    def close(self) -> None:
+        """Close backing database resources cleanly."""
+        self.db.close()
 
     def _authorize(self, auth: AuthContext | None, permission: Permission) -> AuthContext:
         try:
@@ -227,6 +265,21 @@ class KnowledgeBasePipeline:
             )
             raise
 
+    def _hydrate_principals_from_db(self) -> None:
+        rows = self.db.query_all(
+            "SELECT org_id, user_id, role, token_digest FROM users WHERE is_active = 1"
+        )
+        for row in rows:
+            try:
+                self.access.register_principal_digest(
+                    row["user_id"],
+                    Role(row["role"]),
+                    row["token_digest"],
+                    org_id=row["org_id"],
+                )
+            except ValueError:
+                pass
+
     def register_user(
         self,
         *,
@@ -234,15 +287,35 @@ class KnowledgeBasePipeline:
         user_id: str,
         role: Role,
         token: str,
+        org_id: str | None = None,
+        display_name: str = "",
+        email: str = "",
     ) -> None:
-        """Register an API principal (requires ADMIN)."""
+        """Register an API principal scoped to an organization (requires ADMIN)."""
         caller = self._authorize(admin_auth, Permission.CONFIGURE)
-        self.access.register_principal(user_id, role, token)
+        target_org = org_id or caller.org_id or "org-store"
+        self.orgs.assert_tenant_scope(caller.org_id or "org-store", target_org)
+        self.access.register_principal(user_id, role, token, org_id=target_org)
+        now = self.clock.now().isoformat()
+        with self.db.transaction() as conn:
+            conn.execute(
+                """
+                INSERT INTO users (org_id, user_id, role, token_digest, display_name, email, is_active, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, 1, ?)
+                ON CONFLICT(org_id, user_id) DO UPDATE SET
+                  role = excluded.role,
+                  token_digest = excluded.token_digest,
+                  display_name = COALESCE(NULLIF(excluded.display_name, ''), users.display_name),
+                  email = COALESCE(NULLIF(excluded.email, ''), users.email),
+                  is_active = 1
+                """,
+                (target_org, user_id, role.value, hash_token(token), display_name, email, now),
+            )
         self.audit.log(
             event_type="PRINCIPAL_REGISTERED",
             actor=caller.user_id,
             outcome="success",
-            details={"target_user": user_id, "role": role.value},
+            details={"target_user": user_id, "role": role.value, "org_id": target_org},
         )
 
     def set_eval_cases(self, auth: AuthContext | None, cases: list[EvalCase]) -> None:
@@ -1103,3 +1176,245 @@ class KnowledgeBasePipeline:
             "versions": [v.to_dict() for v in self.versions.list_versions()],
             "metrics": self.metrics.summary(),
         }
+
+    # ---- Phase 5: Conversation Handoff, AI Takeover, Internal Notes & Ticket Lifecycle ----
+
+    def get_conversation_ops(
+        self, conversation_id: str, *, org_id: str = DEFAULT_ECOMMERCE_ORG_ID
+    ) -> dict[str, Any]:
+        row = self.db.query_one(
+            "SELECT * FROM conversation_ops WHERE conversation_id = ?",
+            (conversation_id,),
+        )
+        if row is None:
+            return {
+                "conversation_id": conversation_id,
+                "org_id": org_id,
+                "customer_id": "",
+                "assigned_agent_id": "",
+                "ai_paused": False,
+                "status": "active",
+                "priority": "P3",
+                "channel": "web",
+                "order_ids": [],
+                "internal_notes": [],
+                "resolution_history": [],
+                "updated_at": "",
+            }
+        return {
+            "conversation_id": row["conversation_id"],
+            "org_id": row["org_id"],
+            "customer_id": row["customer_id"],
+            "assigned_agent_id": row["assigned_agent_id"],
+            "ai_paused": bool(row["ai_paused"]),
+            "status": row["status"],
+            "priority": row["priority"],
+            "channel": row["channel"],
+            "order_ids": decode_json_field(row.get("order_ids_json"), []),
+            "internal_notes": decode_json_field(row.get("internal_notes_json"), []),
+            "resolution_history": decode_json_field(row.get("resolution_history_json"), []),
+            "updated_at": row["updated_at"],
+        }
+
+    def _upsert_conversation_ops(
+        self,
+        *,
+        conversation_id: str,
+        org_id: str,
+        customer_id: str,
+        assigned_agent_id: str | None = None,
+        ai_paused: bool | None = None,
+        status: str | None = None,
+        priority: str | None = None,
+        order_ids: list[str] | None = None,
+        append_note: dict[str, Any] | None = None,
+        append_history: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        import json
+
+        cur = self.get_conversation_ops(conversation_id, org_id=org_id)
+        now = self.clock.now().isoformat()
+        notes = list(cur["internal_notes"])
+        if append_note is not None:
+            notes.append(append_note)
+        history = list(cur["resolution_history"])
+        if append_history is not None:
+            history.append(append_history)
+        merged_orders = list(cur["order_ids"])
+        for oid in (order_ids or []):
+            if oid and oid not in merged_orders:
+                merged_orders.append(oid)
+
+        new_assigned = assigned_agent_id if assigned_agent_id is not None else cur["assigned_agent_id"]
+        new_paused = ai_paused if ai_paused is not None else cur["ai_paused"]
+        new_status = status if status is not None else cur["status"]
+        new_priority = priority if priority is not None else cur["priority"]
+        new_cust = customer_id or cur["customer_id"]
+
+        with self.db.transaction() as conn:
+            conn.execute(
+                """
+                INSERT INTO conversation_ops
+                  (conversation_id, org_id, customer_id, assigned_agent_id, ai_paused, status, priority, channel,
+                   order_ids_json, internal_notes_json, resolution_history_json, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, 'web', ?, ?, ?, ?)
+                ON CONFLICT(conversation_id) DO UPDATE SET
+                  customer_id = COALESCE(NULLIF(excluded.customer_id, ''), conversation_ops.customer_id),
+                  assigned_agent_id = excluded.assigned_agent_id,
+                  ai_paused = excluded.ai_paused,
+                  status = excluded.status,
+                  priority = excluded.priority,
+                  order_ids_json = excluded.order_ids_json,
+                  internal_notes_json = excluded.internal_notes_json,
+                  resolution_history_json = excluded.resolution_history_json,
+                  updated_at = excluded.updated_at
+                """,
+                (
+                    conversation_id,
+                    org_id,
+                    new_cust,
+                    new_assigned,
+                    1 if new_paused else 0,
+                    new_status,
+                    new_priority,
+                    json.dumps(merged_orders),
+                    json.dumps(notes),
+                    json.dumps(history),
+                    now,
+                ),
+            )
+        return self.get_conversation_ops(conversation_id, org_id=org_id)
+
+    def assign_conversation(
+        self, auth: AuthContext | None, conversation_id: str, agent_id: str
+    ) -> dict[str, Any]:
+        caller = self._authorize(auth, Permission.ACTIVATE)
+        conv = self.sentiment_engine.get_conversation(conversation_id)
+        if conv is None:
+            raise ValueError(f"Unknown conversation {conversation_id!r}")
+        org_id = caller.org_id or DEFAULT_ECOMMERCE_ORG_ID
+        ops = self._upsert_conversation_ops(
+            conversation_id=conversation_id,
+            org_id=org_id,
+            customer_id=conv.customer_id,
+            assigned_agent_id=agent_id,
+            append_history={
+                "action": "assigned",
+                "actor": caller.user_id,
+                "agent_id": agent_id,
+                "timestamp": self.clock.now().isoformat(),
+            },
+        )
+        self.audit.log(
+            event_type="CONVERSATION_ASSIGNED",
+            actor=caller.user_id,
+            outcome="success",
+            details={"conversation_id": conversation_id, "agent_id": agent_id, "org_id": org_id},
+        )
+        return ops
+
+    def takeover_conversation(
+        self, auth: AuthContext | None, conversation_id: str, *, reason: str = ""
+    ) -> dict[str, Any]:
+        caller = self._authorize(auth, Permission.ACTIVATE)
+        conv = self.sentiment_engine.get_conversation(conversation_id)
+        if conv is None:
+            raise ValueError(f"Unknown conversation {conversation_id!r}")
+        org_id = caller.org_id or DEFAULT_ECOMMERCE_ORG_ID
+        ops = self._upsert_conversation_ops(
+            conversation_id=conversation_id,
+            org_id=org_id,
+            customer_id=conv.customer_id,
+            assigned_agent_id=caller.user_id,
+            ai_paused=True,
+            status="escalated" if not conv.resolved else "resolved",
+            append_history={
+                "action": "ai_takeover",
+                "actor": caller.user_id,
+                "reason": reason or "Agent took over conversation",
+                "timestamp": self.clock.now().isoformat(),
+            },
+        )
+        self.audit.log(
+            event_type="CONVERSATION_AI_TAKEOVER",
+            actor=caller.user_id,
+            outcome="success",
+            details={"conversation_id": conversation_id, "org_id": org_id},
+        )
+        return ops
+
+    def resume_ai_conversation(
+        self, auth: AuthContext | None, conversation_id: str
+    ) -> dict[str, Any]:
+        caller = self._authorize(auth, Permission.ACTIVATE)
+        conv = self.sentiment_engine.get_conversation(conversation_id)
+        if conv is None:
+            raise ValueError(f"Unknown conversation {conversation_id!r}")
+        org_id = caller.org_id or DEFAULT_ECOMMERCE_ORG_ID
+        ops = self._upsert_conversation_ops(
+            conversation_id=conversation_id,
+            org_id=org_id,
+            customer_id=conv.customer_id,
+            ai_paused=False,
+            append_history={
+                "action": "ai_resumed",
+                "actor": caller.user_id,
+                "timestamp": self.clock.now().isoformat(),
+            },
+        )
+        return ops
+
+    def add_internal_note(
+        self, auth: AuthContext | None, conversation_id: str, note: str
+    ) -> dict[str, Any]:
+        caller = self._authorize(auth, Permission.ACTIVATE)
+        if not note.strip():
+            raise ValueError("note must not be empty")
+        conv = self.sentiment_engine.get_conversation(conversation_id)
+        if conv is None:
+            raise ValueError(f"Unknown conversation {conversation_id!r}")
+        org_id = caller.org_id or DEFAULT_ECOMMERCE_ORG_ID
+        masked_note = self.masker.mask(note.strip()).masked_text
+        ops = self._upsert_conversation_ops(
+            conversation_id=conversation_id,
+            org_id=org_id,
+            customer_id=conv.customer_id,
+            append_note={
+                "author": caller.user_id,
+                "role": caller.role.value,
+                "text": masked_note,
+                "timestamp": self.clock.now().isoformat(),
+            },
+        )
+        self.audit.log(
+            event_type="INTERNAL_NOTE_ADDED",
+            actor=caller.user_id,
+            outcome="success",
+            details={"conversation_id": conversation_id, "org_id": org_id},
+        )
+        return ops
+
+    def update_conversation_status(
+        self, auth: AuthContext | None, conversation_id: str, status: str
+    ) -> dict[str, Any]:
+        caller = self._authorize(auth, Permission.ACTIVATE)
+        clean = status.strip().lower()
+        if clean not in ("active", "pending_customer", "escalated", "resolved"):
+            raise ValueError(f"Invalid conversation status: {status!r}")
+        conv = self.sentiment_engine.get_conversation(conversation_id)
+        if conv is None:
+            raise ValueError(f"Unknown conversation {conversation_id!r}")
+        if clean == "resolved":
+            self.sentiment_engine.resolve_conversation(conversation_id)
+        org_id = caller.org_id or DEFAULT_ECOMMERCE_ORG_ID
+        return self._upsert_conversation_ops(
+            conversation_id=conversation_id,
+            org_id=org_id,
+            customer_id=conv.customer_id,
+            status=clean,
+            append_history={
+                "action": f"status_{clean}",
+                "actor": caller.user_id,
+                "timestamp": self.clock.now().isoformat(),
+            },
+        )

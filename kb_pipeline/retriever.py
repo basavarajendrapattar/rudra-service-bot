@@ -18,6 +18,9 @@ _STOPWORDS = frozenset(
         "for", "from", "how", "i", "in", "is", "it", "of", "on", "or", "that",
         "the", "this", "to", "was", "what", "when", "where", "which", "who",
         "why", "will", "with", "you", "your",
+        "hi", "hello", "hey", "me", "my", "about", "tell", "please",
+        "thank", "thanks", "have", "has", "had", "am", "could", "would",
+        "should", "there", "here", "any", "some", "we", "need", "want",
         # Multilingual greeting/pronoun/preposition filler words so translated core terms stay prominent
         "hola", "necesito", "ayuda", "quiero", "para", "con", "mi", "mis",
         "un", "una", "el", "la", "los", "las", "de", "del", "por", "favor", "gracias",
@@ -83,6 +86,30 @@ class KnowledgeBackend(Protocol):
     def check_health(self) -> tuple[bool, dict[str, Any]]:
         """Check backend service health."""
         ...
+
+
+def _char_trigrams(text: str) -> Counter[str]:
+    clean = re.sub(r"\s+", " ", text.lower()).strip()
+    if len(clean) < 3:
+        return Counter([clean]) if clean else Counter()
+    return Counter(clean[i : i + 3] for i in range(len(clean) - 2))
+
+
+def semantic_similarity(query: str, text: str) -> float:
+    """Zero-dependency dense character-trigram + stem cosine similarity in [0, 1]."""
+    q_vec = _char_trigrams(query)
+    d_vec = _char_trigrams(text[:1200])
+    if not q_vec or not d_vec:
+        return 0.0
+    common = set(q_vec.keys()) & set(d_vec.keys())
+    if not common:
+        return 0.0
+    dot = sum(q_vec[k] * d_vec[k] for k in common)
+    q_norm = math.sqrt(sum(v * v for v in q_vec.values()))
+    d_norm = math.sqrt(sum(v * v for v in d_vec.values()))
+    if q_norm == 0.0 or d_norm == 0.0:
+        return 0.0
+    return min(1.0, max(0.0, dot / (q_norm * d_norm)))
 
 
 class LocalBM25Backend:
@@ -185,9 +212,22 @@ class LocalBM25Backend:
                 continue
 
             coverage = matched_terms / len(unique_q)
-            # Combine normalized BM25 and term coverage
+            # For Q&A chunks ("Question: ... Answer: ..."), weight Question-line matches strongly
+            # so incidental words buried inside an unrelated Answer don't outrank the true Question.
+            eff_coverage = coverage
+            faq_q = re.match(r"^Question:\s*(.*?)\s+Answer:", chunk.text.strip(), flags=re.DOTALL)
+            if faq_q:
+                q_part_stems = {_light_stem(t) for t in content_tokens(faq_q.group(1))}
+                q_part_hits = sum(1 for term in unique_q if term in q_part_stems)
+                q_part_cov = q_part_hits / len(unique_q)
+                q_part_prec = q_part_hits / max(1, len(q_part_stems))
+                eff_coverage = 0.75 * q_part_cov + 0.05 * coverage + 0.20 * q_part_prec
+
             bm25_norm = bm25 / (bm25 + 2.0)
-            combined = 0.65 * coverage + 0.35 * bm25_norm
+            base_score = 0.65 * eff_coverage + 0.35 * bm25_norm
+            sem_sim = semantic_similarity(query, chunk.text)
+            combined = min(1.0, base_score + 0.10 * sem_sim)
+
             hits.append(
                 RetrievalHit(
                     chunk=chunk,
@@ -228,6 +268,17 @@ def synthesize_grounded_answer(
         a_clean = faq_match.group(2).strip()
         a_clean = re.sub(r"^(?:Hi(?:\s+there)?|Hello|Hey)[,!\s]+", "", a_clean, flags=re.IGNORECASE).strip()
         if len(a_clean) <= 12 and q_clean:
+            q_terms_set = set(content_tokens(query))
+            for other in hits[1:4]:
+                other_body = re.sub(
+                    r"^Question:\s*.*?\bAnswer:\s*", "", other.chunk.text.strip(), flags=re.DOTALL
+                ).strip()
+                if other.chunk.text.strip().startswith("Question:") and len(other_body) <= 24:
+                    continue
+                for sent in _SENTENCE_SPLIT_RE.split(other_body):
+                    sent_c = re.sub(r"^(?:Question|Answer):\s*", "", sent.strip(), flags=re.IGNORECASE).strip()
+                    if len(sent_c) > 20 and (q_terms_set & set(content_tokens(sent_c))):
+                        return f"{a_clean}. {sent_c}"
             return f"{a_clean} — {q_clean}"
         return a_clean
 
@@ -237,18 +288,26 @@ def synthesize_grounded_answer(
     order = 0
 
     for hit_rank, hit in enumerate(hits):
+        chunk_body = re.sub(
+            r"^Question:\s*.*?\bAnswer:\s*", "", hit.chunk.text.strip(), flags=re.DOTALL
+        )
         sentences = [
-            s.strip() for s in _SENTENCE_SPLIT_RE.split(hit.chunk.text) if s.strip()
+            s.strip() for s in _SENTENCE_SPLIT_RE.split(chunk_body) if s.strip()
         ]
         for sent in sentences:
-            norm = sent.lower()
+            if re.match(r"^Question:\s*", sent, flags=re.IGNORECASE):
+                continue
+            cleaned_sent = re.sub(r"^Answer:\s*", "", sent, flags=re.IGNORECASE).strip()
+            if not cleaned_sent:
+                continue
+            norm = cleaned_sent.lower()
             if norm in seen:
                 continue
             seen.add(norm)
-            s_toks = set(content_tokens(sent))
+            s_toks = set(content_tokens(cleaned_sent))
             overlap = len(q_terms & s_toks) / max(1, len(q_terms))
             score = overlap * 2.0 + hit.combined_score - (hit_rank * 0.05)
-            scored_sentences.append((score, order, sent))
+            scored_sentences.append((score, order, cleaned_sent))
             order += 1
 
     if not scored_sentences:

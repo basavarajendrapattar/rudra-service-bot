@@ -14,4 +14,4 @@ dependencies = []
 kb-pipeline = "kb_pipeline.cli:main"
 
 [tool.setuptools.package-data]
-kb_pipeline = ["web/*"]
+kb_pipeline = ["web/*", "web/js/*"]

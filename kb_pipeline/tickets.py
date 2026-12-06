@@ -1079,3 +1079,39 @@ class TicketWorkflowManager:
             if status is not None:
                 items = [t for t in items if t.status == status]
             return items
+
+    def update_ticket(
+        self,
+        ticket_id: str,
+        *,
+        status: TicketStatus | None = None,
+        priority: TicketPriority | None = None,
+        assigned_agent_id: str | None = None,
+        issue_category: str | None = None,
+        sla_allowed_minutes: int | None = None,
+    ) -> Ticket:
+        """Update ticket operational fields (status, priority, assignee, category, or SLA deadline)."""
+        now = self.clock.now()
+        with self._lock:
+            tickets_raw = self._load_tickets_raw()
+            if ticket_id not in tickets_raw:
+                raise KeyError(f"Unknown ticket {ticket_id!r}")
+            ticket = self._ticket_from_dict(tickets_raw[ticket_id])
+            if status is not None:
+                ticket.status = status
+            if priority is not None:
+                ticket.priority = priority
+                ticket.sla_allowed_minutes = self.sla_policy.allowed_minutes_for(priority)
+            if assigned_agent_id is not None:
+                ticket.assigned_agent_id = assigned_agent_id or None
+                if assigned_agent_id and ticket.status == TicketStatus.OPEN:
+                    ticket.status = TicketStatus.ASSIGNED
+            if issue_category is not None and issue_category.strip():
+                ticket.issue_category = issue_category.strip()
+            if sla_allowed_minutes is not None and int(sla_allowed_minutes) > 0:
+                ticket.sla_allowed_minutes = int(sla_allowed_minutes)
+            ticket.updated_at = now.isoformat()
+            ticket.handoff_summary_masked = self._build_handoff_summary(ticket)
+            tickets_raw[ticket_id] = self._ticket_to_dict(ticket)
+            self._save_tickets_raw(tickets_raw)
+        return ticket

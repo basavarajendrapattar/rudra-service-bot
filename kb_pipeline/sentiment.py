@@ -357,8 +357,10 @@ _TONE_PREFIXES: dict[SentimentLabel, str] = {
 
 def adjust_response_tone(policy_response: str, sentiment: SentimentLabel) -> str:
     """Adjust empathy and tone without modifying any underlying business policy statements or citations."""
-    prefix = _TONE_PREFIXES.get(sentiment, "")
     core = policy_response.strip()
+    if core.startswith(("You're welcome", "Hello!", "¡Hola!", "Bonjour !", "Hallo!")):
+        return core
+    prefix = _TONE_PREFIXES.get(sentiment, "")
     if not prefix:
         return core
     if not core:

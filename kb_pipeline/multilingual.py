@@ -191,8 +191,24 @@ _NON_NAME_WORDS = frozenset(
     }
 )
 
+_GREETING_ONLY_TOKENS = frozenset(
+    {
+        "hi", "hello", "hey", "greetings", "morning", "afternoon", "evening",
+        "good", "hola", "buenos", "dias", "días", "bonjour", "salut", "bonsoir",
+        "hallo", "guten", "tag", "morgen", "ola", "olá", "namaste",
+    }
+)
+_THANKS_ONLY_TOKENS = frozenset(
+    {
+        "thanks", "thank", "you", "gracias", "merci", "danke", "obrigado",
+        "obrigada", "shukriya", "dhanyavaad", "ok", "okay", "bye", "goodbye",
+    }
+)
+
 _RESPONSE_TEMPLATES: dict[str, dict[str, str]] = {
     "en": {
+        "greeting": "Hello! I'm Rudra, your Nullclass E-Learning assistant. You can ask me about bootcamp courses, virtual internships, EMI or refunds, Power BI / Excel / SQL labs, or attach a receipt or screenshot.",
+        "thanks": "You're welcome! Let me know if there is anything else I can help you with.",
         "clarify_lang": "I could not reliably determine the language of your message. Could you please clarify or write in one of our supported languages ({langs})?",
         "clarify_intent": "I am not sure what you need help with. Could you please clarify your request (for example: refund, order status, cancellation, warranty, or technical support)?",
         "clarify_ambiguous": "You mentioned multiple items ({items}). Which one are you referring to?",
@@ -201,6 +217,8 @@ _RESPONSE_TEMPLATES: dict[str, dict[str, str]] = {
         "ack_entity": "Details noted: {entities}.",
     },
     "es": {
+        "greeting": "¡Hola! Soy Rudra, su asistente de soporte de Nullclass E-Learning. ¿En qué puedo ayudarle hoy con cursos, pasantías virtuales, reembolsos o dudas técnicas?",
+        "thanks": "¡De nada! Avíseme si necesita ayuda con algo más.",
         "clarify_lang": "No pude identificar con certeza el idioma de su mensaje. ¿Podría aclararlo o escribir en uno de los idiomas admitidos ({langs})?",
         "clarify_intent": "No estoy seguro de su solicitud. ¿Podría aclarar si necesita ayuda con reembolso, estado del pedido, cancelación, garantía o soporte técnico?",
         "clarify_ambiguous": "Mencionó varios elementos ({items}). ¿A cuál se refiere?",
@@ -209,6 +227,8 @@ _RESPONSE_TEMPLATES: dict[str, dict[str, str]] = {
         "ack_entity": "Datos registrados: {entities}.",
     },
     "fr": {
+        "greeting": "Bonjour ! Je suis Rudra, votre assistant Nullclass E-Learning. Comment puis-je vous aider aujourd'hui (cours, stages virtuels, remboursements ou questions techniques) ?",
+        "thanks": "Avec plaisir ! N'hésitez pas si vous avez d'autres questions.",
         "clarify_lang": "Je n'ai pas pu déterminer la langue de votre message avec certitude. Pouvez-vous préciser ou écrire dans une langue prise en charge ({langs}) ?",
         "clarify_intent": "Je ne suis pas sûr de votre demande. Pouvez-vous préciser (remboursement, suivi de commande, annulation, garantie ou support technique) ?",
         "clarify_ambiguous": "Vous avez mentionné plusieurs éléments ({items}). Auquel faites-vous référence ?",
@@ -217,6 +237,8 @@ _RESPONSE_TEMPLATES: dict[str, dict[str, str]] = {
         "ack_entity": "Informations conservées : {entities}.",
     },
     "de": {
+        "greeting": "Hallo! Ich bin Rudra, Ihr Nullclass E-Learning-Assistent. Wie kann ich Ihnen heute zu Kursen, virtuellen Praktika, Erstattungen oder technischen Fragen helfen?",
+        "thanks": "Gern geschehen! Lassen Sie mich wissen, wenn Sie weitere Fragen haben.",
         "clarify_lang": "Ich konnte die Sprache Ihrer Nachricht nicht sicher erkennen. Könnten Sie dies bitte in einer unterstützten Sprache ({langs}) präzisieren?",
         "clarify_intent": "Ich bin mir bei Ihrem Anliegen nicht sicher. Bitte präzisieren Sie Ihre Anfrage (z. B. Rückerstattung, Bestellstatus, Stornierung, Garantie oder technischer Support).",
         "clarify_ambiguous": "Sie haben mehrere Einträge erwähnt ({items}). Auf welchen beziehen Sie sich?",
@@ -766,6 +788,66 @@ class MultilingualChatEngine:
                     context_turn_count=len(sess.turns),
                     answer=clar_msg,
                 )
+
+            # Pure conversational greeting / thanks fast-path (prevents matching random KB docs on "hi"/"hello")
+            msg_words = re.findall(r"[A-Za-zÀ-ÿ\u0900-\u097F]+", message.lower())
+            if (
+                msg_words
+                and not ent.order_ids
+                and not ent.product_info
+                and not ent.error_codes
+                and len(msg_words) <= 4
+            ):
+                if all(w in _GREETING_ONLY_TOKENS for w in msg_words):
+                    g_msg = self._template(resp_lang, "greeting")
+                    if restored_summary:
+                        g_msg = f"{self._template(resp_lang, 'restored', summary=restored_summary)}\n\n{g_msg}"
+                    self._append_turn_and_save(
+                        sess, sessions, summaries, message, g_msg, now_iso
+                    )
+                    return MultilingualChatResponse(
+                        session_id=sess.session_id,
+                        customer_id=customer_id,
+                        session_status=session_status,
+                        primary_language=lang_det.primary_language,
+                        detected_languages=lang_det.detected_languages,
+                        is_mixed_language=lang_det.is_mixed,
+                        language_confidence=lang_det.confidence,
+                        intent="greeting",
+                        intent_confidence=0.95,
+                        needs_clarification=False,
+                        clarification_reason=None,
+                        preserved_entities=self._preserved_dict(sess),
+                        corrected_fields=corrected_fields,
+                        sub_requests=[],
+                        restored_summary=restored_summary,
+                        context_turn_count=len(sess.turns),
+                        answer=g_msg,
+                    )
+                if all(w in _THANKS_ONLY_TOKENS for w in msg_words):
+                    t_msg = self._template(resp_lang, "thanks")
+                    self._append_turn_and_save(
+                        sess, sessions, summaries, message, t_msg, now_iso
+                    )
+                    return MultilingualChatResponse(
+                        session_id=sess.session_id,
+                        customer_id=customer_id,
+                        session_status=session_status,
+                        primary_language=lang_det.primary_language,
+                        detected_languages=lang_det.detected_languages,
+                        is_mixed_language=lang_det.is_mixed,
+                        language_confidence=lang_det.confidence,
+                        intent="thanks",
+                        intent_confidence=0.95,
+                        needs_clarification=False,
+                        clarification_reason=None,
+                        preserved_entities=self._preserved_dict(sess),
+                        corrected_fields=corrected_fields,
+                        sub_requests=[],
+                        restored_summary=restored_summary,
+                        context_turn_count=len(sess.turns),
+                        answer=t_msg,
+                    )
 
             # 4. Ambiguous follow-up check (anaphora when >1 active order/product and none specified)
             raw_lower_tokens = set(re.findall(r"[a-zA-ZÀ-ÿ]+", message.lower()))

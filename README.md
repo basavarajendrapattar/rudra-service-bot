@@ -5,7 +5,7 @@
 ![Dependencies](https://img.shields.io/badge/dependencies-zero%20external-brightgreen)
 ![License](https://img.shields.io/badge/license-MIT-lightgrey)
 
-**Rudra — The Service Bot** is an enterprise-grade, zero-dependency Python customer service AI platform featuring a real-time Server-Sent Events (SSE) web UI (with Light & Dark mode), role-based portals, automated knowledge-base lifecycle management, multimodal OCR/PDF intake, SLA-aware support ticketing, metadata-governed RAG, multilingual sentiment & escalation handling, optional LLM synthesis guardrails, and production security hardening.
+**Rudra — The Service Bot** is an enterprise-grade, multi-organization, zero-dependency Python Generative AI Customer Service Platform for E-Commerce Businesses featuring SQLite WAL persistence, catalog & order tool calling, shipment tracking, policy-governed returns/refunds, a real-time Server-Sent Events (SSE) web UI (with Light & Dark mode), role-based portals, automated knowledge-base lifecycle management, multimodal OCR/PDF intake, SLA-aware support ticketing, metadata-governed RAG, multilingual sentiment & escalation handling, optional Gemini/OpenAI synthesis guardrails, and production security hardening.
 
 > **Training Project Continuity & Evolution:** Rudra builds directly on the original Nullclass e-learning FAQ chatbot training project (`customer_service_chatbot_LLM` using [dataset.csv](samples/training_dataset/dataset.csv) and indexed in [training_faq_dataset.csv](samples/knowledge_base/training_faq_dataset.csv)). It upgrades the single-page Streamlit + Google PaLM + static FAISS prototype into a zero-dependency enterprise platform with automated KB versioning/monitoring, multimodal OCR/PDF intake, business-hours SLA ticketing, temporal & RBAC RAG, multilingual sentiment/sessions, and a role-isolated SaaS web application.
 
@@ -192,9 +192,14 @@ python3 -m kb_pipeline --config kb_data/config.json metrics
 │   ├── rag.py                    # Metadata-aware RAG, temporal policies & claim verifier
 │   ├── sentiment.py              # Multilingual sentiment, calm high-risk & 15m escalation
 │   ├── multilingual.py           # 4+ language switching, fuzzy/transliteration & 30m/24h sessions
+│   ├── db.py                     # Thread-safe SQLite WAL persistence & declarative schema migrations
+│   ├── orgs.py                   # Multi-organization registry, onboarding & strict tenant isolation
+│   ├── commerce.py               # E-commerce domain engine (catalog, orders, shipments, cancellations, returns)
+│   ├── ai_orchestrator.py        # Intent routing, grounded tool calling, prompt versioning & token telemetry
+│   ├── api/                      # Modular `/api/v1/*` handlers (commerce, conversation ops, tickets, AI admin)
 │   ├── pipeline.py               # Unified KnowledgeBasePipeline orchestrator
-│   ├── server.py                 # ThreadingHTTPServer REST API + per-role SSE EventBus
-│   └── web/                      # Rudra SaaS UI (index.html, styles.css, app.js)
-├── samples/                      # Clean sample KB docs, eval_cases.json & config.example.json
-└── tests/                        # Comprehensive unit & integration test suite
+│   ├── server.py                 # ThreadingHTTPServer REST API + tenant-scoped SSE EventBus
+│   └── web/                      # Modular SaaS ES frontend (app.js, js/api.js, customer_portal.js, org_dashboard.js, ai_admin.js)
+├── samples/                      # Ecommerce KB (`ecommerce_kb/`), Nullclass KB (`knowledge_base/`), attachments & eval_cases
+└── tests/                        # Multi-org, Commerce, AI/Ops v1, Pipeline, Multimodal, RAG, Tickets & UI suites
 ```

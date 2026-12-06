@@ -6,6 +6,7 @@ import base64
 import hashlib
 import hmac
 import re
+import secrets
 import unicodedata
 from dataclasses import dataclass, field
 from enum import Enum
@@ -33,6 +34,10 @@ class Permission(str, Enum):
     MANAGE_QUARANTINE = "manage_quarantine"
     RUN_HEALTH_CHECK = "run_health_check"
     QUERY = "query"
+    MANAGE_ORGS = "manage_orgs"
+    MANAGE_AI = "manage_ai"
+    VIEW_CUSTOMERS = "view_customers"
+    MANAGE_TICKETS = "manage_tickets"
 
 
 ROLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {
@@ -48,6 +53,8 @@ ROLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {
             Permission.MANAGE_QUARANTINE,
             Permission.RUN_HEALTH_CHECK,
             Permission.QUERY,
+            Permission.VIEW_CUSTOMERS,
+            Permission.MANAGE_TICKETS,
         }
     ),
     Role.EDITOR: frozenset(
@@ -63,6 +70,7 @@ ROLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {
             Permission.VIEW_METRICS,
             Permission.RUN_HEALTH_CHECK,
             Permission.QUERY,
+            Permission.VIEW_CUSTOMERS,
         }
     ),
     Role.CHATBOT_USER: frozenset({Permission.QUERY}),
@@ -77,25 +85,79 @@ class AuthContext:
     role: Role
     token: str | None = None
     attributes: dict[str, str] = field(default_factory=dict)
+    org_id: str = "org-store"
 
 
 class AccessController:
     """Role-based and token-verified access controller with default-deny semantics."""
 
-    def __init__(self, *, require_tokens: bool = False) -> None:
+    def __init__(self, *, require_tokens: bool = False, session_secret: str | None = None) -> None:
         self._require_tokens = require_tokens
         self._principals: dict[str, tuple[Role, str]] = {}
+        self._principals_by_org: dict[tuple[str, str], tuple[Role, str]] = {}
+        self._session_secret = (session_secret or secrets.token_hex(32)).encode("utf-8")
 
-    def register_principal(self, user_id: str, role: Role, token: str) -> None:
-        """Register an authenticated principal with a hashed API token."""
+    def sign_session(self, *, org_id: str, user_id: str, role: Role) -> str:
+        """Create an HMAC tag proving an AuthContext came from a verified login session."""
+        msg = f"{org_id}:{user_id}:{role.value}".encode("utf-8")
+        return hmac.new(self._session_secret, msg, hashlib.sha256).hexdigest()
+
+    def has_valid_session_sig(self, auth: AuthContext) -> bool:
+        sig = auth.attributes.get("_session_sig", "")
+        if not sig:
+            return False
+        auth_org = auth.org_id or auth.attributes.get("org_id", "org-store")
+        expected = self.sign_session(org_id=auth_org, user_id=auth.user_id, role=auth.role)
+        return hmac.compare_digest(sig, expected)
+
+    def register_principal(
+        self,
+        user_id: str,
+        role: Role,
+        token: str,
+        *,
+        org_id: str = "org-store",
+    ) -> None:
+        """Register an authenticated principal with a hashed API token scoped to an organization."""
         if not user_id or not token:
             raise ValueError("user_id and token must be non-empty")
         token_digest = hashlib.sha256(token.encode("utf-8")).hexdigest()
-        self._principals[user_id] = (role, token_digest)
+        self.register_principal_digest(user_id, role, token_digest, org_id=org_id)
 
-    def revoke_principal(self, user_id: str) -> None:
+    def register_principal_digest(
+        self,
+        user_id: str,
+        role: Role,
+        token_digest: str,
+        *,
+        org_id: str = "org-store",
+    ) -> None:
+        """Register an authenticated principal directly from a pre-computed SHA-256 token digest."""
+        if not user_id or not token_digest:
+            raise ValueError("user_id and token_digest must be non-empty")
+        self._principals_by_org[(org_id, user_id)] = (role, token_digest)
+        # Keep default-org and first-registered mapping for backward compatibility
+        if org_id == "org-store" or user_id not in self._principals:
+            self._principals[user_id] = (role, token_digest)
+
+    def revoke_principal(self, user_id: str, *, org_id: str | None = None) -> None:
         """Revoke a registered principal."""
+        if org_id is not None:
+            self._principals_by_org.pop((org_id, user_id), None)
+            if org_id == "org-store":
+                self._principals.pop(user_id, None)
+            return
         self._principals.pop(user_id, None)
+        for key in [k for k in self._principals_by_org if k[1] == user_id]:
+            self._principals_by_org.pop(key, None)
+
+    def _lookup_principal(self, org_id: str, user_id: str) -> tuple[Role, str] | None:
+        entry = self._principals_by_org.get((org_id, user_id))
+        if entry is not None:
+            return entry
+        if org_id == "org-store":
+            return self._principals.get(user_id)
+        return None
 
     def authorize(
         self,
@@ -110,12 +172,22 @@ class AccessController:
         if not auth.user_id or not auth.user_id.strip():
             raise AccessDeniedError("Empty user_id is not permitted")
 
+        auth_org = auth.org_id or auth.attributes.get("org_id", "org-store")
         effective_role = auth.role
-        if self._require_tokens or auth.user_id in self._principals:
-            entry = self._principals.get(auth.user_id)
+        scoped_entry = self._lookup_principal(auth_org, auth.user_id)
+        has_default_principal = auth_org == "org-store" and auth.user_id in self._principals
+        session_verified = self.has_valid_session_sig(auth)
+        if session_verified:
+            if scoped_entry is not None and scoped_entry[0] != auth.role:
+                raise AccessDeniedError(
+                    f"Role mismatch for {auth.user_id!r}: claimed {auth.role.value}, "
+                    f"registered {scoped_entry[0].value}"
+                )
+        elif self._require_tokens or scoped_entry is not None or has_default_principal:
+            entry = scoped_entry
             if entry is None:
                 raise AccessDeniedError(
-                    f"Unknown principal {auth.user_id!r}"
+                    f"Unknown principal {auth.user_id!r} for organization {auth_org!r}"
                 )
             registered_role, expected_digest = entry
             if auth.token is None:
