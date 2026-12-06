@@ -272,6 +272,72 @@ class AIOpsAndV1APITests(unittest.TestCase):
         code_get, _ = self._req("GET", f"/api/v1/conversations/{cid}", token=nc_adm["token"])
         self.assertEqual(code_get, 403)
 
+        # 3. Customer portal exposes 10 askable starter questions and invoice timeline controls
+        with urlopen(f"{self.base}/js/customer_portal.js", timeout=5) as r:
+            cp_js = r.read().decode("utf-8")
+            self.assertIn("10 Askable Questions", cp_js)
+            self.assertIn("Invoice &amp; Timeline", cp_js)
+            self.assertIn("Check status of ORD-5005, ORD-5006, and ORD-5007", cp_js)
+
+    def test_multi_task_queries_billing_escalation_and_return_eligibility(self) -> None:
+        _, cust = self._req("POST", "/api/v1/auth/login", {"user_id": "customer", "token": "rudra-user"})
+        _, adm = self._req("POST", "/api/v1/auth/login", {"user_id": "admin", "token": "rudra-admin"})
+        ctok, atok = cust["token"], adm["token"]
+
+        # 1. Compound multi-task: Order tracking + SKU warranty lookup in one turn
+        code_mt, res_mt = self._req(
+            "POST",
+            "/api/v1/conversations",
+            {"message": "Track ORD-5001 and check the warranty for SKU-ANC-700"},
+            token=ctok,
+        )
+        self.assertEqual(code_mt, 200)
+        txt_mt = res_mt["conversation"]["turns"][-1]["text"]
+        self.assertIn("ORD-5001", txt_mt)
+        self.assertIn("SKU-ANC-700", txt_mt)
+        card_types = {c["type"] for c in res_mt["tool_cards"]}
+        self.assertTrue({"order", "shipment", "product"}.issubset(card_types))
+
+        # 2. Multi-order status check in one query
+        code_mo, res_mo = self._req(
+            "POST",
+            "/api/v1/conversations",
+            {"message": "Check status of ORD-5005, ORD-5006, and ORD-5007"},
+            token=ctok,
+        )
+        self.assertEqual(code_mo, 200)
+        txt_mo = res_mo["conversation"]["turns"][-1]["text"]
+        for oid in ("ORD-5005", "ORD-5006", "ORD-5007"):
+            self.assertIn(oid, txt_mo)
+
+        # 3. Duplicate charge / billing check escalates cleanly with order verification
+        code_pay, res_pay = self._req(
+            "POST",
+            "/api/v1/conversations",
+            {"message": "I noticed a duplicate charge on ORD-5003"},
+            token=ctok,
+        )
+        self.assertEqual(code_pay, 200)
+        self.assertTrue(res_pay["conversation"].get("escalated"))
+        self.assertIn("ORD-5003", res_pay["conversation"]["turns"][-1]["text"])
+        self.assertIn("Billing Specialist", res_pay["conversation"]["turns"][-1]["text"])
+
+        # 4. Return eligibility question checks 30-day rule without modifying ORD-5004 status
+        code_el, res_el = self._req(
+            "POST",
+            "/api/v1/conversations",
+            {"message": "Can I return ORD-5004 which was delivered over 30 days ago?"},
+            token=ctok,
+        )
+        self.assertEqual(code_el, 200)
+        self.assertIn("30-day return window", res_el["conversation"]["turns"][-1]["text"])
+
+        # 5. Telemetry captured multi-tool calls
+        code_t, tel = self._req("GET", "/api/v1/ai/telemetry", token=atok)
+        self.assertEqual(code_t, 200)
+        self.assertIn("check_payment_and_escalate", tel["tool_usage"])
+        self.assertIn("check_return_eligibility", tel["tool_usage"])
+
 
 if __name__ == "__main__":
     unittest.main()

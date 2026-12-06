@@ -112,6 +112,32 @@ class CommerceServiceTests(unittest.TestCase):
         )
         self.assertFalse(c_shipped["cancelled"])
 
+    def test_extended_multi_item_orders_and_rich_shipment_timelines(self) -> None:
+        # Calling seed_ecommerce_demo again is idempotent
+        self.pipeline.commerce.seed_ecommerce_demo(org_id=DEFAULT_ECOMMERCE_ORG_ID)
+
+        o5 = self.pipeline.commerce.get_order(org_id=DEFAULT_ECOMMERCE_ORG_ID, order_id="ORD-5005", auth=self.cust)
+        o6 = self.pipeline.commerce.get_order(org_id=DEFAULT_ECOMMERCE_ORG_ID, order_id="ORD-5006", auth=self.cust)
+        o7 = self.pipeline.commerce.get_order(org_id=DEFAULT_ECOMMERCE_ORG_ID, order_id="ORD-5007", auth=self.cust)
+        self.assertIsNotNone(o5)
+        self.assertIsNotNone(o6)
+        self.assertIsNotNone(o7)
+        self.assertEqual(o5.status, "placed")
+        self.assertEqual(len(o5.items), 2)
+        self.assertEqual(o5.discount, 10.0)
+        self.assertEqual(o5.total_amount, 108.5)
+
+        s6 = self.pipeline.commerce.get_shipment(org_id=DEFAULT_ECOMMERCE_ORG_ID, tracking_number="TRK-999120")
+        self.assertIsNotNone(s6)
+        self.assertEqual(s6.order_id, "ORD-5006")
+        self.assertEqual(s6.status, "out_for_delivery")
+        self.assertGreaterEqual(len(s6.events), 4)
+
+        self.assertEqual(o7.discount, 12.0)
+        self.assertEqual(o7.total_amount, 120.0)
+        s1 = self.pipeline.commerce.get_shipment(org_id=DEFAULT_ECOMMERCE_ORG_ID, tracking_number="TRK-998811")
+        self.assertGreaterEqual(len(s1.events), 4)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -12,6 +12,10 @@ export const state = {
   askPendingFile: null,
   askSending: false,
   customerOrders: [],
+  ordersFilter: "all",
+  ordersQuery: "",
+  showQuickQuestionsDrawer: false,
+  prefillTicketOrderId: "",
   catalogProducts: [],
   catalogQuery: "",
   customerTickets: [],
@@ -288,12 +292,22 @@ export function renderToolCardsHtml(cards) {
       </div>`;
     }
     if (card.type === "order") {
+      const itemsHtml = (d.items || [])
+        .map(
+          (it) =>
+            `<div class="order-card-mini-item"><span>${Number(it.qty || 1)}x ${esc(it.name || it.sku)} <code>${esc(it.sku || "")}</code></span><span>$${(Number(it.unit_price || 0) * Number(it.qty || 1)).toFixed(2)}</span></div>`
+        )
+        .join("");
+      const discHtml = Number(d.discount || 0) > 0 ? ` · Discount: -$${Number(d.discount).toFixed(2)}` : "";
+      const shipFeeTxt = Number(d.shipping_fee || 0) > 0 ? `$${Number(d.shipping_fee).toFixed(2)}` : "Free";
       return `<div class="tool-card">
         <div class="tool-card-head">
           <span>Order ${esc(d.order_id)}</span>
           ${statusPill(d.status)}
         </div>
-        <div class="muted-xs">Total: ${esc(d.currency)} ${Number(d.total_amount || 0).toFixed(2)} · Payment: ${esc(d.payment_status)}</div>
+        ${itemsHtml ? `<div class="order-card-mini-list">${itemsHtml}</div>` : ""}
+        <div class="muted-xs" style="margin-top:4px">Total: <strong>${esc(d.currency || "USD")} ${Number(d.total_amount || 0).toFixed(2)}</strong>${discHtml} · Shipping: ${shipFeeTxt}</div>
+        <div class="muted-xs">Payment: ${esc(d.payment_method_masked || "Card")} (${esc(d.payment_status || "paid")})${d.shipping_address_masked ? ` · Ship to: ${esc(d.shipping_address_masked)}` : ""}</div>
       </div>`;
     }
     if (card.type === "shipment") {

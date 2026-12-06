@@ -791,6 +791,7 @@ class RudraBackendApp:
                 customer_id=customer_id,
                 conversation_id=conv_id,
                 known_order_ids=conv_ops.get("order_ids"),
+                rag_assistant=org_rag,
             )
 
         rag_citations: list[str] | None = None
@@ -803,6 +804,8 @@ class RudraBackendApp:
             precomputed_core = ml_resp.answer
         elif orch_res is not None and orch_res.handled_by_tool:
             precomputed_core = orch_res.reply_text
+            if orch_res.citations:
+                rag_citations = [c.get("doc_id", "") for c in orch_res.citations if c.get("doc_id")]
         elif use_rag and org_rag.list_documents():
             rag_ans = org_rag.answer(
                 message,
